@@ -1,4 +1,4 @@
-"""Telegram long polling worker; no messages processed until securely linked."""
+"""Telegram bot: long-polling worker locally, webhook in production (server.py). No messages processed until securely linked."""
 import json, os, re, urllib.request, urllib.error, time
 from decimal import Decimal
 import ledger as L
@@ -37,23 +37,22 @@ def handle(update):
         if cmd in {"/start","/link"} and len(bits)==2:
             try:L.redeem(c,tid,bits[1]);return tid,"Linked securely! Try +500 from baba or -100 food. /help for more."
             except L.Invalid as e:return tid,str(e)
-        r=c.execute("SELECT id FROM users WHERE telegram_id=?",(tid,)).fetchone()
-        if not r:return tid,"Open your PocketLedger website, sign in, choose Connect Telegram, then use its one-time link."
-        u=r["id"]
+        u=L.user_by_telegram(c,tid)
+        if not u:return tid,"Open your PocketLedger website, sign in, choose Connect Telegram, then use its one-time link."
         try:
             if cmd in {"/start","/help"}:return tid,"+500 from baba | -100 food bkash | transfer 500 cash to nagad\n/balance /today /month /undo /wallets /due\nOnly your linked account is accessible."
             if cmd in {"/balance","/wallets"}:
                 ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"])
             if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:])
             if cmd=="/due":
-                rr=c.execute("SELECT name,due,amount FROM recurring WHERE user_id=? AND due<=? AND active=1 ORDER BY due",(u,L.today())).fetchall()
+                rr=L.due_recurring(c,u)
                 return tid,"\n".join(f"{r['name']}: {L.money(r['amount'])} · {r['due']}" for r in rr) or "No due recurring items."
             if cmd=="/undo":
                 ref=f"undo:{update['update_id']}"
-                if c.execute("SELECT 1 FROM notifications WHERE user_id=? AND key=?",(u,ref)).fetchone():return tid,"Already handled."
-                row=c.execute("SELECT id FROM entries WHERE user_id=? AND deleted=0 AND source='telegram' ORDER BY id DESC LIMIT 1",(u,)).fetchone()
+                if L.notified(c,u,ref):return tid,"Already handled."
+                row=L.last_telegram_entry(c,u)
                 if not row:return tid,"No Telegram entry to undo."
-                L.delete_entry(c,u,row["id"]);c.execute("INSERT INTO notifications VALUES(?,?)",(u,ref));return tid,"Last Telegram entry undone."
+                L.delete_entry(c,u,row["id"]);L.mark_notified(c,u,ref);return tid,"Last Telegram entry undone."
             p=parse(c,u,text);e,fresh=L.add_entry(c,u,p,"telegram",f"tg:{update['update_id']}")
             if not fresh:return tid,"Already recorded."
             ws=L.wallets(c,u);w=next(w for w in ws if w["id"]==p["wallet_id"]);reply=f"Saved {p['kind']}: {L.money(L.amount(p['amount']))} · {p['category']}\n{w['name']}: {L.money(w['balance'])}\nTotal: {L.money(sum(w['balance'] for w in ws))}"
@@ -70,28 +69,28 @@ def api(token,method,payload):
     return result["result"]
 def daily(token):
     if L.now().hour<21:return
-    with L.connect() as c:users=c.execute("SELECT id,telegram_id FROM users WHERE telegram_id IS NOT NULL").fetchall()
+    with L.connect() as c:users=L.telegram_users(c)
     for u,tid in users:
         key="daily:"+L.today()
         with L.connect() as c:
-            if c.execute("SELECT 1 FROM notifications WHERE user_id=? AND key=?",(u,key)).fetchone():continue
+            if L.notified(c,u,key):continue
             msg=report(c,u,"today")
-            dues=c.execute("SELECT name,due FROM recurring WHERE user_id=? AND due<=? AND active=1",(u,L.today())).fetchall()
+            dues=L.due_recurring(c,u)
             if dues:msg+="\nDue: "+", ".join(r["name"] for r in dues)
         api(token,"sendMessage",{"chat_id":tid,"text":msg})
-        with L.connect(True) as c:c.execute("INSERT OR IGNORE INTO notifications VALUES(?,?)",(u,key))
+        with L.connect(True) as c:L.mark_notified(c,u,key)
 def run():
     token=os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:raise SystemExit("Set TELEGRAM_BOT_TOKEN in the environment.")
     L.init()
-    with L.connect() as c:r=c.execute("SELECT value FROM bot_state WHERE key='offset'").fetchone();offset=int(r[0]) if r else 0
+    with L.connect() as c:v=L.bot_state_get(c,'offset');offset=int(v) if v else 0
     while True:
         try:
             for update in api(token,"getUpdates",{"offset":offset,"timeout":25,"allowed_updates":["message"]}):
                 result=handle(update)
                 if result:api(token,"sendMessage",{"chat_id":result[0],"text":result[1]})
                 offset=update["update_id"]+1
-                with L.connect(True) as c:c.execute("INSERT INTO bot_state VALUES('offset',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(offset),))
+                with L.connect(True) as c:L.bot_state_set(c,'offset',offset)
             daily(token)
         except (OSError,RuntimeError,ValueError):
             print("Telegram connection or response error; retrying.",flush=True);time.sleep(5)

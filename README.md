@@ -1,6 +1,6 @@
 # PocketLedger — Personal Finance Manager
 
-A Telegram-first, responsive BDT expense manager with Sage Light, Emerald Dark and Navy Banking themes. One shared SQLite ledger powers the web app and Telegram bot. Accounts are isolated by user ID and database foreign keys. Registration is closed by default; this is a private beta, not a production public release.
+A Telegram-first, responsive BDT expense manager with Sage Light, Emerald Dark and Navy Banking themes. One shared ledger powers the web app and Telegram bot: SQLite locally, Supabase Postgres in production (see `store.py` and `supabase/migrations/`). Accounts are isolated by user ID and database foreign keys. Registration is closed by default; production uses a one-time owner setup link (`/setup?token=...`, single account, expiring), then username/password sign-in only. This is a private beta, not a public release.
 
 ## Quick start (local, no external dependencies)
 
@@ -44,7 +44,10 @@ Unrecognized descriptions go into Other; users can edit them on the website. Par
 Set these as environment variables (not command arguments for secrets; do not commit .env):
 | variable | default / purpose |
 | --- | --- |
-| LEDGER_DB | data/pocketledger.sqlite |
+| LEDGER_DB | data/pocketledger.sqlite (local only) |
+| SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY | production database (both set = Supabase backend) |
+| POCKETLEDGER_SETUP_TOKEN_HASH / _EXPIRES | one-time owner setup link |
+| TELEGRAM_WEBHOOK_SECRET | production Telegram webhook secret |
 | HOST | 127.0.0.1 |
 | PORT | 8080 |
 | PUBLIC_ORIGIN | http://localhost:8080 (exact browser origin, no trailing slash) |
@@ -53,7 +56,7 @@ Set these as environment variables (not command arguments for secrets; do not co
 | TELEGRAM_BOT_USERNAME | empty; bot name for the deep link |
 | TELEGRAM_BOT_TOKEN | required for worker only |
 
-For an initial private server deployment, keep SQLite on a persistent encrypted volume; do not expose the internal port directly to internet traffic. Put a maintained HTTPS reverse proxy in front of the service; set PUBLIC_ORIGIN to its HTTPS address and COOKIE_SECURE=1. Run both server and bot as unprivileged services with the same database path. Restrict filesystem permissions. Use a consistent single host SQLite backup via its online backup API, not copying the live WAL database file. Personal backup files contain sensitive financial information; store them securely.
+Production deployment: Vercel Python function (`api/index.py`, all routes rewritten to it) + Supabase Postgres. Apply `supabase/migrations/202612260001_pocketledger.sql`, then set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PUBLIC_ORIGIN=https://pocketledger.zerostudio.tech`, `COOKIE_SECURE=1`, `PUBLIC_SIGNUP=0`, `POCKETLEDGER_SETUP_TOKEN_HASH` (sha256 hex of a one-time token) and `POCKETLEDGER_SETUP_EXPIRES` (unix time) in the hosting environment. Tables are `pocketledger_*` with RLS enabled and no anon policies; only the server's service-role key can reach them. `/health` queries the database, so an uptime ping keeps the free Supabase project awake. Telegram in production uses the webhook (`POST /api/telegram/webhook`, `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET` env, set the webhook with Telegram's setWebhook and the same secret); locally `python bot.py` long-polls instead. Personal backup files contain sensitive financial information; store them securely.
 
 ## Test
 ```
@@ -63,4 +66,4 @@ node --check web/app.js
 Tests use disposable DBs and mock Telegram updates; no live bot token, bank connection, or real payment. See PROGRESS.md.
 
 ## Public launch gate
-The schema and every ledger operation are tenant-scoped, and Telegram linking is private and single-use. The MVP deliberately has closed registration. Before enabling public registration: independent security audit and realistic browser/mobile E2E, password-reset and account recovery, email/identity verification or invitation flow, consent/notification controls, abuse limits shared across processes, privacy policy and data deletion workflow, monitoring, backups/restore drills, and actual production Telegram webhook or single polling worker QA. Use a hardened production web gateway rather than relying on the development HTTP server for large public traffic. Consider PostgreSQL and durable job infrastructure for multiple instances. No automated bank or MFS API integration: entries are manually recorded. No release has been deployed.
+The schema and every ledger operation are tenant-scoped, and Telegram linking is private and single-use. The MVP deliberately has closed registration. Before enabling public registration: independent security audit and realistic browser/mobile E2E, password-reset and account recovery, email/identity verification or invitation flow, consent/notification controls, abuse limits shared across processes, privacy policy and data deletion workflow, monitoring, backups/restore drills, and actual production Telegram webhook or single polling worker QA. Use a hardened production web gateway rather than relying on the development HTTP server for large public traffic. Consider PostgreSQL and durable job infrastructure for multiple instances. No automated bank or MFS API integration: entries are manually recorded. Production: pocketledger.zerostudio.tech (Vercel + Supabase), owner setup pending.

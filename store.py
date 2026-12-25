@@ -1,0 +1,277 @@
+"""Storage layer: local SQLite for development/tests, Supabase Postgres
+(via PostgREST with the service-role key) in production.
+
+Production is selected when SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are
+set. Tables live in the public schema with a ``pocketledger_`` prefix, RLS
+enabled and no anon policies, so only the server (service role) can reach
+them. See supabase/migrations/ for the schema.
+"""
+import json, os, sqlite3, time, urllib.error, urllib.parse, urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+TABLES = {"users", "sessions", "links", "wallets", "entries", "budgets",
+          "goals", "recurring", "bot_state", "notifications", "audit"}
+
+
+class Conflict(Exception):
+    """Unique-constraint violation on either backend."""
+
+
+class StoreError(Exception):
+    pass
+
+
+def _check_table(table):
+    if table not in TABLES:
+        raise StoreError(f"Unknown table {table!r}")
+    return table
+
+
+def supabase_configured():
+    return bool(os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
+
+
+# ---------------------------------------------------------------- SQLite
+class SqliteStore:
+    def __init__(self, path):
+        self.path = path
+        self.conn = sqlite3.connect(path, timeout=15, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+
+    def _where(self, filters):
+        clauses, params = [], []
+        ops = {"eq": "=", "neq": "!=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+        for col, op, val in filters or []:
+            if op in ops:
+                clauses.append(f"{col}{ops[op]}?")
+                params.append(val)
+            elif op == "is":
+                clauses.append(f"{col} IS NULL" if val is None else f"{col} IS NOT NULL")
+            elif op == "ilike_exact":
+                clauses.append(f"lower({col})=lower(?)")
+                params.append(val)
+            elif op == "in":
+                clauses.append(f"{col} IN ({','.join('?' * len(val))})")
+                params.extend(val)
+            else:
+                raise StoreError(f"Unknown operator {op}")
+        return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    def select(self, table, filters=None, order=None, limit=None):
+        _check_table(table)
+        where, params = self._where(filters)
+        sql = f"SELECT * FROM {table}{where}"
+        if order:
+            sql += " ORDER BY " + ",".join(
+                f"{c} {'DESC' if d else 'ASC'}" for c, d in order)
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        return [dict(r) for r in self.conn.execute(sql, params)]
+
+    def insert(self, table, row):
+        _check_table(table)
+        cols = list(row)
+        sql = (f"INSERT INTO {table}({','.join(cols)}) "
+               f"VALUES({','.join('?' * len(cols))})")
+        try:
+            cur = self.conn.execute(sql, [row[c] for c in cols])
+        except sqlite3.IntegrityError as e:
+            raise Conflict(str(e))
+        if "id" in row or table in ("sessions", "links", "bot_state", "notifications"):
+            return dict(row)
+        got = self.select(table, [("id", "eq", cur.lastrowid)])
+        return got[0] if got else {**row, "id": cur.lastrowid}
+
+    def insert_ignore(self, table, row):
+        try:
+            self.insert(table, row)
+            return True
+        except Conflict:
+            return False
+
+    def upsert(self, table, row, conflict_cols):
+        _check_table(table)
+        cols = list(row)
+        updates = ",".join(f"{c}=excluded.{c}" for c in cols if c not in conflict_cols)
+        sql = (f"INSERT INTO {table}({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
+               f"ON CONFLICT({','.join(conflict_cols)}) DO UPDATE SET {updates}")
+        try:
+            self.conn.execute(sql, [row[c] for c in cols])
+        except sqlite3.IntegrityError as e:
+            raise Conflict(str(e))
+        return self.select(table, [(c, "eq", row[c]) for c in conflict_cols])[0]
+
+    def update(self, table, filters, row):
+        _check_table(table)
+        where, params = self._where(filters)
+        sets = ",".join(f"{c}=?" for c in row)
+        try:
+            cur = self.conn.execute(f"UPDATE {table} SET {sets}{where}",
+                                    [row[c] for c in row] + params)
+        except sqlite3.IntegrityError as e:
+            raise Conflict(str(e))
+        # Filters may no longer match after the update (e.g. deleted=0),
+        # so report the affected count like PostgREST's representation.
+        return [{"_updated": cur.rowcount}] if cur.rowcount else []
+
+    def delete(self, table, filters):
+        _check_table(table)
+        rows = self.select(table, filters)
+        where, params = self._where(filters)
+        self.conn.execute(f"DELETE FROM {table}{where}", params)
+        return rows
+
+    def close(self):
+        self.conn.close()
+
+
+SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,password TEXT NOT NULL, telegram_id INTEGER UNIQUE, theme TEXT DEFAULT 'sage', default_wallet INTEGER, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS links(code TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS wallets(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL COLLATE NOCASE,kind TEXT NOT NULL,opening INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id,name), UNIQUE(user_id,id));
+CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),wallet_id INTEGER NOT NULL,to_wallet INTEGER,category TEXT NOT NULL,note TEXT NOT NULL,person TEXT NOT NULL DEFAULT '',day TEXT NOT NULL,source TEXT NOT NULL,created TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,ref TEXT, UNIQUE(user_id,ref), FOREIGN KEY(user_id,wallet_id) REFERENCES wallets(user_id,id),FOREIGN KEY(user_id,to_wallet) REFERENCES wallets(user_id,id));
+CREATE INDEX IF NOT EXISTS entries_user_day ON entries(user_id,day,deleted);
+CREATE TABLE IF NOT EXISTS budgets(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,category TEXT NOT NULL,period TEXT NOT NULL,limit_amount INTEGER NOT NULL,UNIQUE(user_id,category,period));
+CREATE TABLE IF NOT EXISTS goals(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,target INTEGER NOT NULL,saved INTEGER NOT NULL DEFAULT 0,due TEXT);
+CREATE TABLE IF NOT EXISTS recurring(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,kind TEXT NOT NULL,amount INTEGER NOT NULL,wallet_id INTEGER NOT NULL,category TEXT NOT NULL,due TEXT NOT NULL,interval TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,FOREIGN KEY(user_id,wallet_id) REFERENCES wallets(user_id,id));
+CREATE TABLE IF NOT EXISTS bot_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notifications(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,key TEXT NOT NULL,PRIMARY KEY(user_id,key));
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,action TEXT NOT NULL,entry_id INTEGER,created TEXT NOT NULL);
+"""
+
+
+# --------------------------------------------------------------- Supabase
+class SupabaseStore:
+    def __init__(self):
+        self.base = os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1"
+        self.key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+
+    def _physical(self, table):
+        return "pocketledger_" + _check_table(table)
+
+    def _filter_params(self, filters):
+        params = []
+        for col, op, val in filters or []:
+            if op == "is":
+                params.append((col, "is.null" if val is None else "not.is.null"))
+            elif op == "ilike_exact":
+                esc = str(val).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                params.append((col, f"ilike.{esc}"))
+            elif op == "in":
+                params.append((col, "in.(" + ",".join(str(v) for v in val) + ")"))
+            elif op in ("eq", "neq", "gt", "gte", "lt", "lte"):
+                params.append((col, f"{op}.{val}"))
+            else:
+                raise StoreError(f"Unknown operator {op}")
+        return params
+
+    def _request(self, method, table, params=None, body=None, prefer=None):
+        url = f"{self.base}/{self._physical(table)}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        headers = {"apikey": self.key, "Authorization": f"Bearer {self.key}",
+                   "Content-Type": "application/json",
+                   "User-Agent": "PocketLedger/1.0"}
+        if prefer:
+            headers["Prefer"] = prefer
+        data = json.dumps(body).encode() if body is not None else None
+        # Retry transient disconnects on idempotent methods only; a retried
+        # POST insert could duplicate or falsely conflict.
+        attempts = 3 if method in ("GET", "PATCH", "DELETE") else 1
+        for attempt in range(attempts):
+            req = urllib.request.Request(url, method=method, headers=headers, data=data)
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    raw = r.read()
+                    return json.loads(raw) if raw else []
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode(errors="replace")[:500]
+                if e.code == 409 or "23505" in detail:
+                    raise Conflict(detail)
+                raise StoreError(f"Supabase {method} {table} failed ({e.code}): {detail}")
+            except OSError as e:
+                if attempt == attempts - 1:
+                    raise StoreError(f"Supabase unreachable: {e}")
+                time.sleep(0.4 * (attempt + 1))
+
+    def select(self, table, filters=None, order=None, limit=None):
+        params = [("select", "*")] + self._filter_params(filters)
+        if order:
+            params.append(("order", ",".join(
+                f"{c}.{'desc' if d else 'asc'}" for c, d in order)))
+        if limit:
+            params.append(("limit", str(int(limit))))
+        return self._request("GET", table, params)
+
+    def insert(self, table, row):
+        rows = self._request("POST", table, body=row,
+                             prefer="return=representation")
+        return rows[0] if rows else dict(row)
+
+    def insert_ignore(self, table, row):
+        try:
+            self.insert(table, row)
+            return True
+        except Conflict:
+            return False
+
+    def upsert(self, table, row, conflict_cols):
+        rows = self._request(
+            "POST", table,
+            params=[("on_conflict", ",".join(conflict_cols))],
+            body=row, prefer="resolution=merge-duplicates,return=representation")
+        return rows[0] if rows else dict(row)
+
+    def update(self, table, filters, row):
+        return self._request("PATCH", table, self._filter_params(filters),
+                             body=row, prefer="return=representation")
+
+    def delete(self, table, filters):
+        return self._request("DELETE", table, self._filter_params(filters),
+                             prefer="return=representation")
+
+    def close(self):
+        pass
+
+
+@contextmanager
+def connect(sqlite_path, write=False):
+    if supabase_configured():
+        # PostgREST has no multi-statement transaction; operations run
+        # sequentially and unique constraints guard the critical races
+        # (entry refs, usernames, wallet names).
+        store = SupabaseStore()
+        yield store
+        return
+    Path(sqlite_path).parent.mkdir(parents=True, exist_ok=True)
+    store = SqliteStore(sqlite_path)
+    store.conn.execute("PRAGMA foreign_keys=ON")
+    store.conn.execute("PRAGMA busy_timeout=15000")
+    try:
+        if write:
+            store.conn.execute("BEGIN IMMEDIATE")
+        yield store
+        if write:
+            store.conn.commit()
+    except Exception:
+        if write:
+            store.conn.rollback()
+        raise
+    finally:
+        store.close()
+
+
+def init(sqlite_path):
+    if supabase_configured():
+        # Schema is applied by migration, not at runtime. Verify it answers.
+        SupabaseStore().select("users", limit=1)
+        return
+    Path(sqlite_path).parent.mkdir(parents=True, exist_ok=True)
+    store = SqliteStore(sqlite_path)
+    try:
+        store.conn.execute("PRAGMA journal_mode=WAL")
+        store.conn.executescript(SQLITE_SCHEMA)
+    finally:
+        store.close()

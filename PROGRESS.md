@@ -9,3 +9,4 @@ Verified locally: 9 unittest cases passing, including HTTP auth + cross-tenant i
 Storage layer split (`store.py`): SQLite local/tests, Supabase Postgres via PostgREST in production (`pocketledger_*` tables, RLS on, service-role only). Vercel Python function + domain pocketledger.zerostudio.tech, one-time owner setup link, change-password in Settings, Telegram webhook endpoint (bot token still to be configured), `/health` queries DB for uptime pings. Local unittest suite still 9/9 on SQLite.
 
 Production deploy triggered 2026-12-26 (Vercel git-linked, Supabase backend).
+Owner setup link rotated after live E2E test; test account deleted.

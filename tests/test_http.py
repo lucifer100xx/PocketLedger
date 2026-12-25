@@ -1,0 +1,44 @@
+import json, os, tempfile, unittest, threading, urllib.request, urllib.error, http.cookiejar, io, zipfile
+from pathlib import Path
+import ledger as L,server as S
+class HTTPTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory();L.DB=str(Path(cls.tmp.name)/"db.sqlite");L.init();L.create_user("owner","strong-test-password");L.create_user("other","second-test-password")
+        cls.server=S.ThreadingHTTPServer(("127.0.0.1",0),S.Handler);cls.root="http://127.0.0.1:"+str(cls.server.server_port);S.ORIGIN=cls.root
+        threading.Thread(target=cls.server.serve_forever,daemon=True).start()
+    @classmethod
+    def tearDownClass(cls):cls.server.shutdown();cls.server.server_close();cls.tmp.cleanup()
+    def client(self):return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def req(self,c,p,d=None,origin=True):
+        h={"Content-Type":"application/json","X-Ledger-Request":"1"}
+        if origin:h["Origin"]=self.root
+        r=urllib.request.Request(self.root+p,data=None if d is None else json.dumps(d).encode(),headers=h)
+        try:
+            with c.open(r) as res:return res.status,res.read(),res.headers
+        except urllib.error.HTTPError as e:return e.code,e.read(),e.headers
+    def test_end_to_end(self):
+        a,b=self.client(),self.client()
+        self.assertEqual(self.req(a,"/api/state")[0],401)
+        self.assertEqual(self.req(a,"/api/register",{"username":"test","password":"testpass12345"})[0],403)
+        self.assertEqual(self.req(a,"/api/login",{"username":"owner","password":"strong-test-password"},False)[0],403)
+        self.assertEqual(self.req(a,"/api/login",{"username":"owner","password":"strong-test-password"})[0],200)
+        self.assertEqual(self.req(b,"/api/login",{"username":"other","password":"second-test-password"})[0],200)
+        state=json.loads(self.req(a,"/api/state")[1]);wid=state["wallets"][0]["id"];dest=state["wallets"][2]["id"]
+        payload={"kind":"income","amount":"500","wallet_id":wid,"person":"Baba","category":"Family"}
+        self.assertEqual(self.req(a,"/api/entries",payload)[0],200)
+        self.assertEqual(self.req(a,"/api/entries",{**payload,"kind":"expense","amount":"100","category":"Food"})[0],200)
+        self.assertEqual(self.req(a,"/api/entries",{**payload,"kind":"transfer","amount":"50","to_wallet":dest})[0],200)
+        state=json.loads(self.req(a,"/api/state")[1]);self.assertEqual(state["summary"]["expenses"],10000);self.assertEqual(sum(w["balance"] for w in state["wallets"]),40000)
+        self.assertEqual(json.loads(self.req(b,"/api/state")[1])["entries"],[])
+        self.assertEqual(self.req(b,"/api/entries/delete",{"id":state["entries"][0]["id"]})[0],400)
+        self.assertEqual(self.req(b,"/api/entries",payload)[0],400)
+        self.assertEqual(self.req(a,"/api/entries/delete",{"id":state["entries"][0]["id"]},False)[0],403)
+        x=self.req(a,"/api/export.xlsx");self.assertEqual(x[0],200)
+        with zipfile.ZipFile(io.BytesIO(x[1])) as z:self.assertIn("xl/worksheets/sheet1.xml",z.namelist())
+        backup=json.loads(self.req(a,"/api/backup")[1]);self.assertEqual(self.req(a,"/api/restore",{"backup":backup})[0],400)
+        self.assertEqual(self.req(b,"/api/restore",{"backup":backup})[0],200)
+        restored=json.loads(self.req(b,"/api/state")[1]);self.assertEqual(restored["summary"]["expenses"],10000)
+        self.assertNotEqual(restored["wallets"][0]["id"],wid)
+        self.assertEqual(self.req(a,"/api/logout",{})[0],200);self.assertEqual(self.req(a,"/api/state")[0],401)
+        self.assertEqual(self.req(a,"/")[0],200);self.assertEqual(self.req(a,"/app.js")[0],200)

@@ -1,0 +1,5 @@
+# Progress — private beta 0.1
+
+Implemented: tenant-scoped data model, PBKDF2 authentication and hashed sessions, ledger in integer minor units, account transfers, corrections, transaction edit/soft-delete, wallet reconciliation, expense and income reports, budgets, goals, lending/borrowing, recurring schedules, XLSX/CSV exports and personal JSON backup/restore. Responsive dashboard with three themes. Telegram message parser, private single-use linking, idempotent message updates, undo, balance, summaries, and due notifications.
+
+Verified locally: 9 unittest cases passing, including HTTP auth + cross-tenant isolation, CSRF origin check, transfer totals, integer precision, reconciliation, recurring payments, mock Telegram linking and duplicate handling, XLSX ZIP structure, personal backup restore. JavaScript syntax check passed. Browser interaction/mobile UI, live Telegram delivery, production hosting and public security audit remain unverified. Public registration closed by default. No real tokens, passwords or records included.

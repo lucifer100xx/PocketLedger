@@ -62,7 +62,7 @@ def connect(write=False):
 def init(): _store.init(DB)
 def backend(): return "supabase" if _store.supabase_configured() else "sqlite"
 
-def create_user(username, password):
+def create_user(username, password, mode="cli"):
     username = clean(username, 60, True)
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,60}", username):
         raise Invalid("Use 3-60 letters, digits, dot, underscore or hyphen.")
@@ -70,6 +70,13 @@ def create_user(username, password):
         raise Invalid("Password must be 12-256 characters.")
     ph = pw_hash(password)
     with connect(True) as c:
+        if mode not in ("cli","owner","public"): raise Invalid("Invalid registration.")
+        if isinstance(c, _store.SupabaseStore):
+            try: u = c.rpc("create_account", {"p_username":username,"p_password":ph,"p_created":now().isoformat(),"p_mode":mode})
+            except Conflict: raise Invalid("Username unavailable.")
+            if not u: raise Invalid("Registration is not available.")
+            return u
+        if mode=="owner" and count_users(c) or mode=="public" and not count_users(c): raise Invalid("Registration is not available.")
         try:
             user = c.insert("users", {"username": username, "password": ph, "theme": "sage", "created": now().isoformat()})
         except Conflict:
@@ -86,15 +93,32 @@ def create_user(username, password):
             raise
         return u
 
-def authenticate(username, password):
-    if not isinstance(username, str) or not isinstance(password, str) or len(password) > 256:
+def authenticate_credential(username, password):
+    if not isinstance(username, str) or not isinstance(password, str) or len(username)>60 or len(password) > 256:
         return None
     with connect() as c:
         rows = c.select("users", [("username", "ilike_exact", username.strip())], limit=1)
     r = rows[0] if rows else None
-    return r["id"] if r and pw_check(password, r["password"]) else None
+    valid = pw_check(password, r["password"] if r else ("00"*16)+":"+("00"*32))
+    return (r["id"],r["password"]) if r and valid else None
+
+def authenticate(username,password):
+    result=authenticate_credential(username,password)
+    return result[0] if result else None
 
 def count_users(c): return len(c.select("users", limit=2))
+
+def public_ready(c):
+    return bool(c.rpc("public_ready", {})) if isinstance(c, _store.SupabaseStore) else count_users(c)>0
+
+def rate(c, key, maximum, period):
+    t=int(time.time()); key=digest(str(key))
+    if isinstance(c, _store.SupabaseStore):
+        return bool(c.rpc("rate", {"p_key":key,"p_max":maximum,"p_period":period,"p_now":t}))
+    c.conn.execute("DELETE FROM rate_limits WHERE expires<=? AND key IN (SELECT key FROM rate_limits WHERE expires<=? LIMIT 100)",(t,t))
+    c.conn.execute("INSERT INTO rate_limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN expires<=? THEN 1 ELSE min(attempts+1,?) END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END",(key,t+period,t,maximum+1,t))
+    return c.select("rate_limits",[("key","eq",key)])[0]["attempts"]<=maximum
+
 
 def profile(c, u):
     rows = c.select("users", [("id", "eq", u)], limit=1)
@@ -110,10 +134,14 @@ def change_password(c, u, current, new):
         raise Invalid("Password must be 12-256 characters.")
     c.update("users", [("id", "eq", u)], {"password": pw_hash(new)})
 
-def create_session(c, u, ttl):
-    t = secrets.token_urlsafe(32)
-    c.delete("sessions", [("expires", "lt", int(time.time()))])
-    c.insert("sessions", {"token": digest(t), "user_id": u, "expires": int(time.time()) + ttl})
+def create_session(c, u, ttl, expected_password=None):
+    t=secrets.token_urlsafe(32);epoch=int(time.time())
+    if isinstance(c,_store.SupabaseStore):
+        if not c.rpc("issue_session",{"p_user":u,"p_expected":expected_password,"p_token":digest(t),"p_expires":epoch+ttl,"p_now":epoch}):raise Invalid("Credentials changed. Sign in again.")
+    else:
+        if expected_password is not None and not c.select("users",[("id","eq",u),("password","eq",expected_password)],limit=1):raise Invalid("Credentials changed. Sign in again.")
+        c.delete("sessions",[("expires","lt",epoch)])
+        c.insert("sessions",{"token":digest(t),"user_id":u,"expires":epoch+ttl})
     return t
 
 def session_user(c, token):
@@ -305,31 +333,93 @@ def state(c, u, month=None):
     return {"profile": profile(c, u), "wallets": wallets(c, u), "entries": list_entries(c, u, st, en), "summary": summary(c, u, st, en), "budgets": budgets(c, u, month), "goals": c.select("goals", [("user_id", "eq", u)], order=[("id", False)]), "recurring": c.select("recurring", [("user_id", "eq", u)], order=[("due", False)]), "debts": debts(c, u), "today": today()}
 
 def link_code(c, u):
-    code = secrets.token_urlsafe(24)
-    c.delete("links", [("user_id", "eq", u)])
-    c.delete("links", [("expires", "lt", int(now().timestamp()))])
-    c.insert("links", {"code": digest(code), "user_id": u, "expires": int(now().timestamp()) + 600})
+    code = secrets.token_urlsafe(24); t=int(time.time())
+    if isinstance(c, _store.SupabaseStore):
+        ok=c.rpc("new_link", {"p_user":u,"p_code":digest(code),"p_expires":t+600,"p_now":t})
+        if not ok: raise Invalid("Unlink existing Telegram before creating a new link.")
+    else:
+        if profile(c,u)["telegram_id"]: raise Invalid("Unlink existing Telegram before creating a new link.")
+        c.delete("links", [("user_id", "eq", u)])
+        c.delete("links", [("expires", "lt", t)])
+        c.insert("links", {"code": digest(code), "user_id": u, "expires": t + 600})
     return code
 
 def redeem(c, telegram_id, code):
-    rows = c.select("links", [("code", "eq", digest(code)), ("expires", "gte", int(now().timestamp()))], limit=1)
-    if not rows: raise Invalid("Link expired or invalid. Generate a new one in your website.")
-    u = rows[0]["user_id"]
-    existing = c.select("users", [("telegram_id", "eq", telegram_id)], limit=1)
-    if existing and existing[0]["id"] != u: raise Invalid("Telegram already linked to another account.")
-    current = profile(c, u)["telegram_id"]
-    if current and current != telegram_id: raise Invalid("Unlink existing Telegram in the website first.")
-    c.update("users", [("id", "eq", u)], {"telegram_id": telegram_id})
-    c.delete("links", [("user_id", "eq", u)])
-    return u
+    # First step claims the token; it NEVER grants access to financial records.
+    if not isinstance(code,str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}",code) or type(telegram_id) is not int or not 0<telegram_id<2**63:
+        raise Invalid("Link expired or invalid. Generate a new one on the website.")
+    confirmation=secrets.token_urlsafe(9);t=int(time.time())
+    if isinstance(c, _store.SupabaseStore):
+        ok=c.rpc("claim_link", {"p_code":digest(code),"p_telegram":telegram_id,"p_confirmation":digest(confirmation),"p_now":t})
+        if not ok: raise Invalid("Link unavailable or Telegram already linked. Generate a new link on the website.")
+    else:
+        rows=c.select("links",[("code","eq",digest(code)),("expires","gt",t),("claimed_telegram_id","is",None)],limit=1)
+        if not rows: raise Invalid("Link expired or invalid. Generate a new one on the website.")
+        u=rows[0]["user_id"]
+        if user_by_telegram(c,telegram_id) or profile(c,u)["telegram_id"]:
+            raise Invalid("Unlink existing Telegram first.")
+        if not c.update("links",[("code","eq",digest(code)),("claimed_telegram_id","is",None)],{"claimed_telegram_id":telegram_id,"confirmation_hash":digest(confirmation)}):
+            raise Invalid("Link expired or invalid.")
+    return confirmation
 
-def user_by_telegram(c, telegram_id):
+def confirm_link(c,u,confirmation):
+    if not isinstance(confirmation,str) or not re.fullmatch(r"[A-Za-z0-9_-]{12}",confirmation):
+        raise Invalid("Enter the confirmation code from your own private Telegram chat.")
+    t=int(time.time())
+    if isinstance(c,_store.SupabaseStore):
+        if not c.rpc("confirm_link", {"p_user":u,"p_confirmation":digest(confirmation),"p_now":t}):
+            raise Invalid("Confirmation unavailable. Generate a new link.")
+    else:
+        rows=c.select("links",[("user_id","eq",u),("confirmation_hash","eq",digest(confirmation)),("expires","gt",t)],limit=1)
+        if not rows or not rows[0]["claimed_telegram_id"]: raise Invalid("Confirmation unavailable. Generate a new link.")
+        tid=rows[0]["claimed_telegram_id"]
+        if profile(c,u)["telegram_id"] or user_by_telegram(c,tid): raise Invalid("Telegram already linked.")
+        try:c.update("users",[("id","eq",u),("telegram_id","is",None)],{"telegram_id":tid,"telegram_linked_at":t})
+        except Conflict:raise Invalid("Telegram already linked.")
+        c.delete("links",[("user_id","eq",u)])
+    return True
+
+def user_by_telegram(c, telegram_id, message_date=None):
     rows = c.select("users", [("telegram_id", "eq", telegram_id)], limit=1)
-    return rows[0]["id"] if rows else None
+    if not rows:return None
+    if message_date is not None and message_date<rows[0].get("telegram_linked_at",0):return None
+    return rows[0]["id"]
 
 def telegram_unlink(c, u):
-    c.update("users", [("id", "eq", u)], {"telegram_id": None})
-    c.delete("links", [("user_id", "eq", u)])
+    if isinstance(c,_store.SupabaseStore):
+        c.rpc("unlink",{"p_user":u})
+    else:
+        c.update("users", [("id", "eq", u)], {"telegram_id": None,"telegram_linked_at":0})
+        c.delete("links", [("user_id", "eq", u)])
+
+def make_recovery(c,u,current):
+    rec=c.select("users",[("id","eq",u)],limit=1)
+    if not rec or not isinstance(current,str) or len(current)>256 or not pw_check(current,rec[0]["password"]):raise Invalid("Current password is wrong.")
+    code=secrets.token_urlsafe(32)
+    c.update("users",[("id","eq",u)],{"recovery_hash":digest(code)})
+    return code
+
+def reset_password(username,recovery,new):
+    if not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{3,60}",username) or not isinstance(recovery,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",recovery):
+        raise Invalid("Invalid recovery details.")
+    if not isinstance(new,str) or not 12<=len(new)<=256:raise Invalid("Password must be 12-256 characters.")
+    password=pw_hash(new)
+    with connect(True) as c:
+        if isinstance(c,_store.SupabaseStore):
+            if not c.rpc("reset_password",{"p_username":username,"p_recovery":digest(recovery),"p_password":password}):raise Invalid("Invalid recovery details.")
+        else:
+            rows=c.select("users",[("username","ilike_exact",username),("recovery_hash","eq",digest(recovery))],limit=1)
+            if not rows:raise Invalid("Invalid recovery details.")
+            u=rows[0]["id"]
+            c.update("users",[("id","eq",u)],{"password":password,"recovery_hash":None})
+            c.delete("sessions",[("user_id","eq",u)])
+            telegram_unlink(c,u)
+
+def delete_account(c,u,password):
+    rows=c.select("users",[("id","eq",u)],limit=1)
+    if not rows or not isinstance(password,str) or len(password)>256 or not pw_check(password,rows[0]["password"]):raise Invalid("Current password is wrong.")
+    c.delete("users",[("id","eq",u)])
+
 
 def due_recurring(c, u):
     return c.select("recurring", [("user_id", "eq", u), ("due", "lte", today()), ("active", "eq", 1)], order=[("due", False)])
@@ -338,10 +428,18 @@ def last_telegram_entry(c, u):
     rows = c.select("entries", [("user_id", "eq", u), ("deleted", "eq", 0), ("source", "eq", "telegram")], order=[("id", True)], limit=1)
     return rows[0] if rows else None
 
+def undo_telegram(c,u,ref):
+    if isinstance(c,_store.SupabaseStore):return c.rpc("undo_telegram",{"p_user":u,"p_ref":ref,"p_created":now().isoformat()})
+    if notified(c,u,ref):return "already"
+    row=last_telegram_entry(c,u)
+    if not row:return "none"
+    delete_entry(c,u,row["id"]);mark_notified(c,u,ref)
+    return "done"
+
 def notified(c, u, key):
     return bool(c.select("notifications", [("user_id", "eq", u), ("key", "eq", key)], limit=1))
 
-def mark_notified(c, u, key): c.insert_ignore("notifications", {"user_id": u, "key": key})
+def mark_notified(c, u, key): return c.insert_ignore("notifications", {"user_id": u, "key": key})
 
 def telegram_users(c):
     return [(r["id"], r["telegram_id"]) for r in c.select("users") if r.get("telegram_id")]

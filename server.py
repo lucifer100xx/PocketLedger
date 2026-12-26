@@ -4,7 +4,7 @@ Local: dependency-light HTTP server (python server.py).
 Production: Vercel Python function (api/index.py) with Supabase Postgres.
 Run behind HTTPS in production; set PUBLIC_ORIGIN + COOKIE_SECURE=1.
 """
-import csv, getpass, hashlib, hmac, io, json, os, secrets, sys, time, zipfile, html
+import csv, getpass, hashlib, hmac, io, json, os, secrets, sys, time, zipfile, html, ipaddress, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -16,36 +16,34 @@ ROOT = Path(__file__).resolve().parent
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
 PUBLIC_SIGNUP = os.getenv("PUBLIC_SIGNUP", "0") == "1"
 BOT_NAME = os.getenv("TELEGRAM_BOT_USERNAME", "").lstrip("@")
+if not re.fullmatch(r"[A-Za-z0-9_]{5,32}",BOT_NAME): BOT_NAME=""
 ORIGIN = os.getenv("PUBLIC_ORIGIN", "http://localhost:8080").rstrip("/")
 SETUP_HASH = os.getenv("POCKETLEDGER_SETUP_TOKEN_HASH", "")
 SETUP_EXPIRES = int(os.getenv("POCKETLEDGER_SETUP_EXPIRES", "0") or 0)
 SESS_TTL = 86400 * 14
-attempts = {}
-import threading
-lock = threading.Lock()
-
 def throttle(key, maxn=8, period=600):
-    with lock:
-        now = time.monotonic()
-        if len(attempts) > 5000:
-            for k, v in list(attempts.items()):
-                if now - v[0] > period: attempts.pop(k, None)
-            if len(attempts) > 5000: return False
-        start, n = attempts.get(key, (now, 0))
-        if now - start > period: start, n = now, 0
-        if n >= maxn: return False
-        attempts[key] = (start, n + 1)
-        return True
+    # shared database counter also works across separate Vercel instances.
+    with L.connect(True) as c:return L.rate(c,key,maxn,period)
+
+def bot_configured():
+    return bool(BOT_NAME and re.fullmatch(r"\d+:[A-Za-z0-9_-]{20,}",os.getenv("TELEGRAM_BOT_TOKEN","")) and re.fullmatch(r"[A-Za-z0-9_-]{32,256}",os.getenv("TELEGRAM_WEBHOOK_SECRET","")))
+
+def signup_available():
+    if not PUBLIC_SIGNUP:return False
+    if L.backend()=="supabase" and (not COOKIE_SECURE or not ORIGIN.startswith("https://") or not bot_configured()):return False
+    try:
+        with L.connect() as c:return L.public_ready(c)
+    except Exception:return False
 
 def setup_available():
-    if not SETUP_HASH or (SETUP_EXPIRES and time.time() > SETUP_EXPIRES):
+    if not SETUP_HASH or not SETUP_EXPIRES or time.time() > SETUP_EXPIRES:
         return False
     with L.connect() as c:
         return L.count_users(c) == 0
 
 def setup_token_ok(token):
     if not SETUP_HASH or not isinstance(token, str): return False
-    if SETUP_EXPIRES and time.time() > SETUP_EXPIRES: return False
+    if not SETUP_EXPIRES or time.time() > SETUP_EXPIRES: return False
     return hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), SETUP_HASH)
 
 SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -125,9 +123,11 @@ class Handler(BaseHTTPRequestHandler):
     def cookie(self, t, maxage=SESS_TTL):
         return f"pl_session={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age={maxage}" + ("; Secure" if COOKIE_SECURE else "")
 
-    def start_session(self, u):
+    def start_session(self, u, expected_password=None):
         with L.connect(True) as c:
-            t = L.create_session(c, u, SESS_TTL)
+            prior=self.token()
+            if prior: L.delete_session(c,prior)
+            t = L.create_session(c, u, SESS_TTL,expected_password)
         self.json({"ok": True}, extra={"Set-Cookie": self.cookie(t)})
 
     def payload(self):
@@ -140,8 +140,12 @@ class Handler(BaseHTTPRequestHandler):
         return p
 
     def client_key(self):
-        return (self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-                or self.client_address[0])
+        # Vercel's own forwarding header is used only inside Vercel; never
+        # trust a client-provided forwarding header on a standalone server.
+        raw=self.headers.get("X-Vercel-Forwarded-For","").split(",")[0].strip() if os.getenv("VERCEL")=="1" else self.client_address[0]
+        try:return str(ipaddress.ip_address(raw))
+        except ValueError:return "unknown"
+
 
     def do_GET(self):
         try:
@@ -162,8 +166,8 @@ class Handler(BaseHTTPRequestHandler):
                     c.select("users", limit=1)
                 return self.json({"ok": True, "db": L.backend()})
             if p == "/api/config":
-                return self.json({"signup": PUBLIC_SIGNUP, "bot": BOT_NAME,
-                                  "setup": setup_available()})
+                return self.json({"signup": signup_available(), "bot": BOT_NAME,
+                                  "setup": setup_available(), "restore": L.backend()!="supabase", "bot_configured":bot_configured()})
             u = self.user()
             if not u: return self.json({"error": "Sign in required."}, 401)
             with L.connect() as c:
@@ -204,19 +208,27 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "Too many attempts. Try again later."}, 429)
                 if not setup_token_ok(d.get("token")) or not setup_available():
                     return self.json({"error": "Setup link is invalid or expired."}, 403)
-                return self.start_session(L.create_user(d.get("username"), d.get("password")))
-            if p in {"/api/login", "/api/register"}:
-                if not throttle((self.client_key(), p)):
-                    return self.json({"error": "Too many attempts. Try again later."}, 429)
+                return self.start_session(L.create_user(d.get("username"), d.get("password"),mode="owner"))
+            if p in {"/api/login", "/api/register", "/api/recovery/reset"}:
+                if p.endswith("register") and not signup_available():
+                    return self.json({"error": "Registration is closed until owner setup and public configuration are complete."},403)
+                username=d.get("username","")
+                if not isinstance(username,str) or len(username)>60:
+                    return self.json({"error":"Invalid credentials."},400)
+                if not throttle((self.client_key(),p),30,600) or not throttle((username.lower().strip(),p),8,600):
+                    return self.json({"error":"Too many attempts. Try again later."},429)
                 if p.endswith("register"):
-                    if not PUBLIC_SIGNUP:
-                        return self.json({"error": "Registration is closed."}, 403)
-                    return self.start_session(L.create_user(d.get("username"), d.get("password")))
-                u = L.authenticate(d.get("username"), d.get("password"))
-                if not u: return self.json({"error": "Invalid credentials."}, 401)
-                return self.start_session(u)
+                    return self.start_session(L.create_user(username,d.get("password"),mode="public"))
+                if p.endswith("reset"):
+                    L.reset_password(username,d.get("recovery"),d.get("new"))
+                    return self.json({"ok":True})
+                auth=L.authenticate_credential(username,d.get("password"))
+                if not auth:return self.json({"error":"Invalid credentials."},401)
+                return self.start_session(*auth)
             u = self.user()
             if not u: return self.json({"error": "Sign in required."}, 401)
+            if p in {"/api/telegram/link","/api/telegram/confirm","/api/recovery/create","/api/account/delete","/api/password"} and not throttle((u,p),8,600):
+                return self.json({"error":"Too many attempts. Try again later."},429)
             with L.connect(True) as c:
                 if p == "/api/logout":
                     L.delete_session(c, self.token())
@@ -244,8 +256,16 @@ class Handler(BaseHTTPRequestHandler):
                 elif p == "/api/telegram/link":
                     code = L.link_code(c, u)
                     return self.json({"code": code, "url": f"https://t.me/{BOT_NAME}?start={code}" if BOT_NAME else None})
+                elif p == "/api/telegram/confirm":
+                    L.confirm_link(c,u,d.get("confirmation"))
                 elif p == "/api/telegram/unlink":
                     L.telegram_unlink(c, u)
+                elif p == "/api/recovery/create":
+                    return self.json({"recovery":L.make_recovery(c,u,d.get("current"))})
+                elif p == "/api/account/delete":
+                    if d.get("confirm")!="DELETE":raise L.Invalid("Type DELETE to confirm.")
+                    L.delete_account(c,u,d.get("password"))
+                    return self.json({"ok":True},extra={"Set-Cookie":self.cookie("",0)})
                 elif p == "/api/restore":
                     self.restore(c, u, d)
                 else:
@@ -257,6 +277,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "Request failed."}, 500)
 
     def restore(self, c, u, d):
+        if L.backend()=="supabase":
+            raise L.Invalid("Online restore is paused until transactional restore is available. You can still export backups.")
         # Restore only into a new, unused account; IDs remapped, never overwrite.
         b = d.get("backup")
         if not isinstance(b, dict) or b.get("version") != 1:
@@ -296,11 +318,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "Invalid update."}, 400)
         import bot
         result = bot.handle(update)
-        if result:
+        if bot.deliverable(result,(update.get("message") or {}).get("date")):
             try:
                 bot.api(token, "sendMessage", {"chat_id": result[0], "text": result[1]})
             except Exception:
-                pass
+                # Telegram may retry this update; entry refs and atomic undo
+                # prevent a repeated debit from the same update.
+                return self.json({"error":"Telegram response unavailable."},502)
         self.json({"ok": True})
 
 def main():

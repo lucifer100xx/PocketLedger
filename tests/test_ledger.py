@@ -1,4 +1,4 @@
-import json, os, tempfile, unittest
+import json, os, tempfile, unittest, time
 from decimal import Decimal
 from pathlib import Path
 import ledger as L, bot
@@ -59,11 +59,15 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(L.summary(c,self.u,*L.month_range())["expenses"],58500)
     def test_link_and_bot(self):
         with L.connect(True) as c:
-            code=L.link_code(c,self.u);assert L.redeem(c,101,code)==self.u
+            code=L.link_code(c,self.u);confirmation=L.redeem(c,101,code)
+            assert L.user_by_telegram(c,101) is None
+            with self.assertRaises(L.Invalid):L.confirm_link(c,self.v,confirmation)
+            assert L.confirm_link(c,self.u,confirmation)
+            with self.assertRaises(L.Invalid):L.confirm_link(c,self.u,confirmation)
             with self.assertRaises(L.Invalid):L.redeem(c,102,code)
             code2=L.link_code(c,self.v)
             with self.assertRaises(L.Invalid):L.redeem(c,101,code2)
-        def update(n,t,tid=101,kind="private"):return {"update_id":n,"message":{"chat":{"type":kind},"from":{"id":tid},"text":t}}
+        def update(n,t,tid=101,kind="private"):return {"update_id":n,"message":{"chat":{"type":kind,"id":tid},"from":{"id":tid},"date":int(time.time()),"text":t}}
         assert "Saved" in bot.handle(update(1,"+500 from baba"))[1]
         assert "Saved" in bot.handle(update(2,"-100 food"))[1]
         assert "Saved" in bot.handle(update(3,"transfer 50 cash to nagad"))[1]

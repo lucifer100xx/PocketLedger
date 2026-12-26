@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 TABLES = {"users", "sessions", "links", "wallets", "entries", "budgets",
-          "goals", "recurring", "bot_state", "notifications", "audit"}
+          "goals", "recurring", "bot_state", "notifications", "audit", "rate_limits"}
 
 
 class Conflict(Exception):
@@ -167,15 +167,17 @@ class SupabaseStore:
                 raise StoreError(f"Unknown operator {op}")
         return params
 
-    def _request(self, method, table, params=None, body=None, prefer=None):
-        url = f"{self.base}/{self._physical(table)}"
+    def _request(self, method, table, params=None, body=None, prefer=None, rpc=False, count=False):
+        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session"}
+        if rpc and table not in rpcs: raise StoreError("Unknown RPC.")
+        url = f"{self.base}/rpc/pocketledger_{table}" if rpc else f"{self.base}/{self._physical(table)}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
         headers = {"apikey": self.key, "Authorization": f"Bearer {self.key}",
                    "Content-Type": "application/json",
                    "User-Agent": "PocketLedger/1.0"}
-        if prefer:
-            headers["Prefer"] = prefer
+        if count:headers["Prefer"]="count=exact"
+        elif prefer:headers["Prefer"]=prefer
         data = json.dumps(body).encode() if body is not None else None
         # Retry transient disconnects on idempotent methods only; a retried
         # POST insert could duplicate or falsely conflict.
@@ -184,8 +186,11 @@ class SupabaseStore:
             req = urllib.request.Request(url, method=method, headers=headers, data=data)
             try:
                 with urllib.request.urlopen(req, timeout=20) as r:
-                    raw = r.read()
-                    return json.loads(raw) if raw else []
+                    raw=r.read();value=json.loads(raw) if raw else []
+                    if count:
+                        total=r.headers.get("Content-Range","").rsplit("/",1)[-1]
+                        return value,int(total) if total.isdigit() else None
+                    return value
             except urllib.error.HTTPError as e:
                 detail = e.read().decode(errors="replace")[:500]
                 if e.code == 409 or "23505" in detail:
@@ -196,6 +201,9 @@ class SupabaseStore:
                     raise StoreError(f"Supabase unreachable: {e}")
                 time.sleep(0.4 * (attempt + 1))
 
+    def rpc(self, name, body):
+        return self._request('POST', name, body=body, rpc=True)
+
     def select(self, table, filters=None, order=None, limit=None):
         params = [("select", "*")] + self._filter_params(filters)
         if order:
@@ -203,7 +211,20 @@ class SupabaseStore:
                 f"{c}.{'desc' if d else 'asc'}" for c, d in order)))
         if limit:
             params.append(("limit", str(int(limit))))
-        return self._request("GET", table, params)
+            return self._request("GET", table, params)
+        primary = {"sessions": "token", "links": "code", "bot_state": "key", "notifications": "user_id,key", "rate_limits": "key"}.get(table, "id")
+        ordered = [c for c, _ in order or []]
+        sort = ",".join(f"{c}.{'desc' if d else 'asc'}" for c,d in order or [])
+        extra = ",".join(c+".asc" for c in primary.split(",") if c not in ordered)
+        params = [(k,v) for k,v in params if k!="order"]+[("order", ",".join(x for x in (sort,extra) if x))]
+        rows=[]; offset=0; total=None
+        while True:
+            request_params=params+[("limit","500"),("offset",str(offset))]
+            if offset==0:batch,total=self._request("GET",table,request_params,count=True)
+            else:batch=self._request("GET",table,request_params)
+            rows.extend(batch);offset+=len(batch)
+            if not batch or (total is not None and offset>=total):return rows
+            if offset>=100000:raise StoreError("Result too large; refusing an incomplete financial balance.")
 
     def insert(self, table, row):
         rows = self._request("POST", table, body=row,
@@ -273,5 +294,19 @@ def init(sqlite_path):
     try:
         store.conn.execute("PRAGMA journal_mode=WAL")
         store.conn.executescript(SQLITE_SCHEMA)
+        store.conn.execute("BEGIN IMMEDIATE")
+        try:
+            for table, col, definition in (
+                ("users","recovery_hash","TEXT"), ("users","telegram_linked_at","INTEGER NOT NULL DEFAULT 0"),
+                ("links","claimed_telegram_id","INTEGER"),("links","confirmation_hash","TEXT")):
+                have = {r[1] for r in store.conn.execute("PRAGMA table_info("+table+")")}
+                if col not in have: store.conn.execute("ALTER TABLE "+table+" ADD COLUMN "+col+" "+definition)
+            # Only incomplete duplicate link tokens need cleanup; never delete user entries.
+            store.conn.execute("DELETE FROM links WHERE rowid NOT IN (SELECT max(rowid) FROM links GROUP BY user_id)")
+            store.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS link_one_per_user ON links(user_id)")
+            store.conn.execute("CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,attempts INTEGER NOT NULL,expires INTEGER NOT NULL)")
+            store.conn.commit()
+        except Exception:
+            store.conn.rollback();raise
     finally:
         store.close()

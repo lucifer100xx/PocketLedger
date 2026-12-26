@@ -29,46 +29,56 @@ def report(c,u,period):
     return f"{period.title()}\nIncome: {L.money(s['income'])}\nExpense: {L.money(s['expenses'])}\nNet: {L.money(s['savings'])}"
 def handle(update):
     msg=update.get("message") or {};chat=msg.get("chat") or {};sender=msg.get("from") or {}
-    if chat.get("type")!="private" or not isinstance(sender.get("id"),int):return None
-    tid=sender["id"];text=msg.get("text")
+    if chat.get("type")!="private" or type(sender.get("id")) is not int or chat.get("id")!=sender["id"] or sender["id"]<=0:return None
+    if type(update.get("update_id")) is not int or update["update_id"]<0:return None
+    tid=sender["id"];text=msg.get("text");message_date=msg.get("date")
+    if type(message_date) is not int:return None
     if not isinstance(text,str) or len(text)>1000:return None
     text=text.strip();bits=text.split(maxsplit=1);cmd=bits[0].split("@")[0].lower() if bits else ""
     with L.connect(True) as c:
         if cmd in {"/start","/link"} and len(bits)==2:
-            try:L.redeem(c,tid,bits[1]);return tid,"Linked securely! Try +500 from baba or -100 food. /help for more."
+            if not L.rate(c,"tg-link:"+str(tid),10,600):return tid,"Too many link attempts. Try again later."
+            try:
+                confirmation=L.redeem(c,tid,bits[1])
+                return tid,"Confirm your own Telegram on the PocketLedger website. Go to Telegram bot → Confirm connection and paste this code:\n"+confirmation+"\nNo ledger access is granted until you confirm. Never share this code with anybody."
             except L.Invalid as e:return tid,str(e)
-        u=L.user_by_telegram(c,tid)
-        if not u:return tid,"Open your PocketLedger website, sign in, choose Connect Telegram, then use its one-time link."
+        u=L.user_by_telegram(c,tid,message_date)
+        site=os.getenv("PUBLIC_ORIGIN","https://pocketledger.zerostudio.tech").rstrip("/")
+        if not u:return tid,"Welcome to PocketLedger!\n1. Open "+site+" and create your own account or sign in.\n2. Open Telegram bot → Generate secure link → Open Telegram.\n3. Confirm the code here on your signed-in website.\nOne bot, your own private ledger. No bank/MFS login needed."
+        if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Please wait a minute."
         try:
             if cmd in {"/start","/help"}:return tid,"+500 from baba | -100 food bkash | transfer 500 cash to nagad\n/balance /today /month /undo /wallets /due\nOnly your linked account is accessible."
             if cmd in {"/balance","/wallets"}:
-                ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"])
-            if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:])
+                ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"]),u
+            if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:]),u
             if cmd=="/due":
                 rr=L.due_recurring(c,u)
-                return tid,"\n".join(f"{r['name']}: {L.money(r['amount'])} · {r['due']}" for r in rr) or "No due recurring items."
+                return tid,"\n".join(f"{r['name']}: {L.money(r['amount'])} · {r['due']}" for r in rr) or "No due recurring items.",u
             if cmd=="/undo":
                 ref=f"undo:{update['update_id']}"
-                if L.notified(c,u,ref):return tid,"Already handled."
-                row=L.last_telegram_entry(c,u)
-                if not row:return tid,"No Telegram entry to undo."
-                L.delete_entry(c,u,row["id"]);L.mark_notified(c,u,ref);return tid,"Last Telegram entry undone."
+                result=L.undo_telegram(c,u,ref)
+                return tid,{"already":"Already handled.","none":"No Telegram entry to undo.","done":"Last Telegram entry undone."}[result],u
             p=parse(c,u,text);e,fresh=L.add_entry(c,u,p,"telegram",f"tg:{update['update_id']}")
-            if not fresh:return tid,"Already recorded."
+            if not fresh:return tid,"Already recorded.",u
             ws=L.wallets(c,u);w=next(w for w in ws if w["id"]==p["wallet_id"]);reply=f"Saved {p['kind']}: {L.money(L.amount(p['amount']))} · {p['category']}\n{w['name']}: {L.money(w['balance'])}\nTotal: {L.money(sum(w['balance'] for w in ws))}"
             if p["kind"]=="expense":
                 for b in L.budgets(c,u):
                     if b["spent"]>=b["limit_amount"]*.8 and b["category"] in {"All",p["category"]}:
                         reply+=f"\nBudget alert: {b['category']} {b['period']} {b['spent']*100//b['limit_amount']}% used."
-            return tid,reply
-        except L.Invalid as e:return tid,str(e)
+            return tid,reply,u
+        except L.Invalid as e:return tid,str(e),u
+def deliverable(result, message_date=None):
+    if not result:return False
+    if len(result)==2:return True
+    with L.connect() as c:return L.user_by_telegram(c,result[0],message_date)==result[2]
+
 def api(token,method,payload):
     req=urllib.request.Request("https://api.telegram.org/bot"+token+"/"+method,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json"})
     with urllib.request.urlopen(req,timeout=40) as r:result=json.load(r)
     if not result.get("ok"):raise RuntimeError("Telegram API error")
     return result["result"]
 def daily(token):
-    if L.now().hour<21:return
+    if os.getenv("TELEGRAM_DAILY_SUMMARY","0")!="1" or L.now().hour<21:return
     with L.connect() as c:users=L.telegram_users(c)
     for u,tid in users:
         key="daily:"+L.today()
@@ -77,6 +87,7 @@ def daily(token):
             msg=report(c,u,"today")
             dues=L.due_recurring(c,u)
             if dues:msg+="\nDue: "+", ".join(r["name"] for r in dues)
+        if not deliverable((tid,msg,u)):continue
         api(token,"sendMessage",{"chat_id":tid,"text":msg})
         with L.connect(True) as c:L.mark_notified(c,u,key)
 def run():
@@ -88,7 +99,7 @@ def run():
         try:
             for update in api(token,"getUpdates",{"offset":offset,"timeout":25,"allowed_updates":["message"]}):
                 result=handle(update)
-                if result:api(token,"sendMessage",{"chat_id":result[0],"text":result[1]})
+                if deliverable(result,(update.get("message") or {}).get("date")):api(token,"sendMessage",{"chat_id":result[0],"text":result[1]})
                 offset=update["update_id"]+1
                 with L.connect(True) as c:L.bot_state_set(c,'offset',offset)
             daily(token)

@@ -1,6 +1,6 @@
 # PocketLedger — Personal Finance Manager
 
-A Telegram-first, responsive BDT expense manager with Sage Light, Emerald Dark and Navy Banking themes. One shared ledger powers the web app and Telegram bot: SQLite locally, Supabase Postgres in production (see `store.py` and `supabase/migrations/`). Accounts are isolated by user ID and database foreign keys. Registration is closed by default; production uses a one-time owner setup link (`/setup?token=...`, single account, expiring), then username/password sign-in only. This is a private beta, not a public release.
+A Telegram-first, responsive BDT expense manager with Sage Light, Emerald Dark and Navy Banking themes. One shared ledger powers the web app and Telegram bot: SQLite locally, Supabase Postgres in production (see `store.py` and `supabase/migrations/`). Accounts are isolated by user ID and database foreign keys. Registration is closed by default. Production first uses a one-time owner setup link (`/setup?token=...`, single account, expiring); then public multi-user signup can be enabled after the additive pairing migration, owner setup and bot checks. This release candidate is a controlled public beta, not a completed independent security audit.
 
 ## Quick start (local, no external dependencies)
 
@@ -18,7 +18,7 @@ Choose your own username and strong password at the private terminal prompts. Op
 1. Create a bot in Telegram with BotFather, keeping the token private.
 2. Set `TELEGRAM_BOT_TOKEN` in the bot process environment and `TELEGRAM_BOT_USERNAME` (without @) in the web server process. Both processes must use the same absolute `LEDGER_DB` path or be started from the same project directory.
 3. Start `python bot.py` in a second terminal. Sign in to the website, choose Telegram bot → Generate secure link → Open Telegram. If the username is not configured, manually send the displayed /link command to the bot.
-4. A link is single-use and expires in ten minutes. Only private chats from the linked Telegram user are accepted. Revoke access via Unlink on the website.
+4. A link is single-use and expires in ten minutes. The bot first returns a separate confirmation code; enter it in your signed-in website → Telegram bot → Confirm connection. No finances are accessible before this second step. Only private chats from the linked Telegram user are accepted. Revoke future access via Unlink on the website.
 
 Examples:
 - `+500 from baba` (family income in default wallet)
@@ -27,7 +27,7 @@ Examples:
 - `transfer 500 cash to nagad` (own-account transfer, not spending)
 - `/balance`, `/today`, `/month`, `/wallets`, `/undo`, `/due`, `/help`
 
-Unrecognized descriptions go into Other; users can edit them on the website. Parsing uses rules, not an AI API. Income descriptions can become source labels. Amounts use integer poisha. Wallet balances can become negative to faithfully represent ledger corrections; reconcile to actual balances. Loans and transfer entries affect balances but aren't ordinary income/expenses. A savings goal is an earmark, not an actual wallet transfer. Recurring due items are only recorded when confirmed; the bot sends a daily summary and due reminders after 21:00 Dhaka time when running. The bot also reports budget limits at 80%+. It uses long polling; do not run multiple workers for one bot.
+Unrecognized descriptions go into Other; users can edit them on the website. Parsing uses rules, not an AI API. Income descriptions can become source labels. Amounts use integer poisha. Wallet balances can become negative to faithfully represent ledger corrections; reconcile to actual balances. Loans and transfer entries affect balances but aren't ordinary income/expenses. A savings goal is an earmark, not an actual wallet transfer. Recurring due items are only recorded when confirmed; daily summaries and due reminders after 21:00 Dhaka time are off by default for privacy; the optional single polling worker can enable them via TELEGRAM_DAILY_SUMMARY=1. The bot reports budget limits at 80%+ on user-initiated expenses. It uses long polling; do not run multiple workers for one bot.
 
 ## Website
 - Overview with current balances and selected month metrics, cashflow graph, spending breakdown
@@ -36,7 +36,7 @@ Unrecognized descriptions go into Other; users can edit them on the website. Par
 - Budgets: category-specific or total, daily/monthly
 - Goals, loans/dues, calendar, recurring income/bills
 - Income sources, CSV and XLSX exports, browser Print → Save PDF
-- Personal JSON backup/restore (only to an unused account to prevent destructive overwrite)
+- Personal JSON backup export; local-only restore to an unused account. Online restore is paused pending transactional implementation.
 - Three themes, responsive mobile navigation, private sign-in and Telegram linking
 - Website overview refreshes every 15 seconds while visible; other views refresh manually or upon mutations.
 
@@ -52,11 +52,11 @@ Set these as environment variables (not command arguments for secrets; do not co
 | PORT | 8080 |
 | PUBLIC_ORIGIN | http://localhost:8080 (exact browser origin, no trailing slash) |
 | COOKIE_SECURE | 0 for loopback HTTP; 1 for HTTPS |
-| PUBLIC_SIGNUP | 0. Keep disabled until public launch review. |
+| PUBLIC_SIGNUP | 0. Set to 1 only after the migration, owner setup, sender/Telegram config and two-account QA. |
 | TELEGRAM_BOT_USERNAME | empty; bot name for the deep link |
 | TELEGRAM_BOT_TOKEN | required for worker only |
 
-Production deployment: Vercel Python function (`api/index.py`, all routes rewritten to it) + Supabase Postgres. Apply `supabase/migrations/202612260001_pocketledger.sql`, then set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PUBLIC_ORIGIN=https://pocketledger.zerostudio.tech`, `COOKIE_SECURE=1`, `PUBLIC_SIGNUP=0`, `POCKETLEDGER_SETUP_TOKEN_HASH` (sha256 hex of a one-time token) and `POCKETLEDGER_SETUP_EXPIRES` (unix time) in the hosting environment. Tables are `pocketledger_*` with RLS enabled and no anon policies; only the server's service-role key can reach them. `/health` queries the database, so an uptime ping keeps the free Supabase project awake. Telegram in production uses the webhook (`POST /api/telegram/webhook`, `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET` env, set the webhook with Telegram's setWebhook and the same secret); locally `python bot.py` long-polls instead. Personal backup files contain sensitive financial information; store them securely.
+Production deployment: Vercel Python function (`api/index.py`, all routes rewritten to it) + Supabase Postgres. Apply `supabase/migrations/202612260001_pocketledger.sql` followed by `202612260002_public_pairing.sql` (existing install: only the second migration), then set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PUBLIC_ORIGIN=https://pocketledger.zerostudio.tech`, `COOKIE_SECURE=1`, `PUBLIC_SIGNUP=0`, `POCKETLEDGER_SETUP_TOKEN_HASH` (sha256 hex of a one-time token) and `POCKETLEDGER_SETUP_EXPIRES` (unix time) in the hosting environment. Tables are `pocketledger_*` with RLS enabled and no anon policies; only the server's service-role key can reach them. `/health` queries the database, so an uptime ping keeps the free Supabase project awake. Telegram in production uses the webhook (`POST /api/telegram/webhook`, `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET` env, set the webhook with Telegram's setWebhook and the same secret); locally `python bot.py` long-polls instead. Personal backup files contain sensitive financial information; store them securely.
 
 ## Test
 ```
@@ -65,5 +65,8 @@ node --check web/app.js
 ```
 Tests use disposable DBs and mock Telegram updates; no live bot token, bank connection, or real payment. See PROGRESS.md.
 
-## Public launch gate
-The schema and every ledger operation are tenant-scoped, and Telegram linking is private and single-use. The MVP deliberately has closed registration. Before enabling public registration: independent security audit and realistic browser/mobile E2E, password-reset and account recovery, email/identity verification or invitation flow, consent/notification controls, abuse limits shared across processes, privacy policy and data deletion workflow, monitoring, backups/restore drills, and actual production Telegram webhook or single polling worker QA. Use a hardened production web gateway rather than relying on the development HTTP server for large public traffic. Consider PostgreSQL and durable job infrastructure for multiple instances. No automated bank or MFS API integration: entries are manually recorded. Production: pocketledger.zerostudio.tech (Vercel + Supabase), owner setup pending.
+## Public beta: one bot, independent user profiles
+
+See [PUBLIC_BETA.md](PUBLIC_BETA.md). Users register with their own username (not email) and a 12+ character password, save a private recovery code, and pair their Telegram in two steps. Existing confirmed Telegram bindings and ledgers are preserved. Data isolation is enforced in the server and with tenant-scoped foreign keys; public access to Supabase tables and pairing RPCs is not allowed. Password reset revokes sessions and unlinks Telegram. Account deletion removes active ledger records and sessions but cannot erase historic Telegram chat messages or operator backups.
+
+Production: keep public signup closed until the new migration is applied and owner account and real Telegram webhook are tested. Use a staging deployment for two-account isolation and live mail-free recovery; production is not independently pentested and no absolute security is promised. No bank/MFS API integration. Never enter bank credentials, PINs, OTPs or card numbers. Telegram bot messages are not end-to-end encrypted.

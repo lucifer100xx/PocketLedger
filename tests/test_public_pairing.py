@@ -249,4 +249,22 @@ class PublicPairingTests(unittest.TestCase):
             r=webhook(211,101,'m:schedule:daily',True);confirmation=code(r,'✓ Confirm')
             self.assertIn('saved',webhook(212,101,confirmation,True)['text'])
             self.assertIn('Already',webhook(212,101,confirmation,True)['text'])
+    def test_natural_bangla_webhook_and_profile_isolation(self):
+        self.owner();a,b=self.client(),self.client();self.register(a,'natural-alice');self.register(b,'natural-bob');self.pair(a,101,1);self.pair(b,202,2)
+        headers={'X-Telegram-Bot-Api-Secret-Token':'fixture-secret'}
+        with patch.dict('os.environ',{'TELEGRAM_BOT_TOKEN':'test-token-only','TELEGRAM_WEBHOOK_SECRET':'fixture-secret'}),patch('bot.api',return_value=True) as send:
+            def webhook(n,tid,text,callback=False):
+                event=self.upd(n,tid,text)
+                if callback:
+                    m=event['message'];event={'update_id':n,'callback_query':{'id':'fixture'+str(n),'from':m['from'],'data':text,'message':{'chat':m['chat'],'date':m['date']}}}
+                self.assertEqual(self.req(a,'/api/telegram/webhook',event,False,headers)[0],200)
+                return send.call_args.args[2]
+            self.assertIn('বাংলা',webhook(501,101,'m:lang:bn',True)['text']);self.assertIn('Choose what to do',webhook(502,202,'/menu')['text'])
+            r=webhook(503,101,'Rohan ke 500 TK dhar dilam cash theke');self.assertIn('এখনও ব্যালেন্স বদলায়নি',r['text']);self.assertEqual(self.req(a,'/api/state')[1]['entries'],[])
+            code=next(x['callback_data'] for row in r['reply_markup']['inline_keyboard'] for x in row if x['text']=='✓ নিশ্চিত করুন')
+            self.assertIn('no longer active',webhook(504,202,code,True)['text']);self.assertIn('সেভ হয়েছে',webhook(505,101,code,True)['text']);webhook(505,101,code,True)
+            self.assertEqual(self.req(a,'/api/state')[1]['debts']['Rohan']['receivable'],50000);self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
+            self.assertIn('মোট পাওনা',webhook(506,101,'/loans')['text']);self.assertIn('English',webhook(507,101,'m:lang:en',True)['text'])
+            self.assertIn('Choose what to do',webhook(508,101,'/menu')['text'])
+
 if __name__=='__main__':unittest.main()

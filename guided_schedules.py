@@ -97,6 +97,8 @@ def run_batch(send,now=None,limit=20):
             valid=c.select("users",[("id","eq",u),("telegram_id","eq",tid),("telegram_linked_at","eq",epoch),("telegram_schedule","eq",raw)],limit=1)
         current=now if fixed_now else L.now()
         if valid and bool(valid[0].get("loan_reminders",0))==loan_enabled and current.date()==now.date() and current.hour==now.hour:
-            try:send(tid,msg);sent+=1
+            try:
+                import ui_locale as UI
+                send(tid,UI.message(msg,"bn" if valid[0].get("telegram_locale")=="bn" else "en"));sent+=1
             except (OSError,RuntimeError,ValueError):pass
     return {"checked":len(rows),"sent":sent}

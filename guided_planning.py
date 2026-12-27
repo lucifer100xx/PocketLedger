@@ -3,6 +3,7 @@ from decimal import Decimal
 import ledger as L
 import store as S
 import guided_store as G
+import ui_locale as UI
 
 OPERATIONS={"plan_create","plan_update","plan_delete"}
 KEYS={"wallets":("name","kind","opening"),"budgets":("category","period","limit_amount"),"goals":("name","target","saved","due"),"recurring":("name","kind","amount","wallet_id","category","due","interval","active")}
@@ -111,7 +112,7 @@ def advance(c,u,tid,date,update,r,action,value):
     elif action=="text":
         if field in {"opening","limit_amount","target","saved","amount"}:v=L.amount(value,field in {"opening","saved"})
         elif field=="due":v=L.valid_date(str(value).translate(L.DIGITS))
-        elif field=="category":v=L.category(value)
+        elif field=="category":v=L.category(UI.canonical_category(value))
         elif field=="name":v=L.clean(value,60,True)
         else:raise L.Invalid("Choose an option.")
     else:raise L.Invalid("Use current form buttons.")

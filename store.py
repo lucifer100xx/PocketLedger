@@ -319,7 +319,7 @@ def init(sqlite_path):
             for table, col, definition in (
                 ("users","recovery_hash","TEXT"), ("users","telegram_linked_at","INTEGER NOT NULL DEFAULT 0"),
                 ("links","claimed_telegram_id","INTEGER"),("links","confirmation_hash","TEXT"),
-                ("entries","loan_due","TEXT"),("users","loan_reminders","INTEGER NOT NULL DEFAULT 0"),("users","telegram_ui_version","INTEGER NOT NULL DEFAULT 1"),("users","telegram_management_version","INTEGER NOT NULL DEFAULT 1"),("users","telegram_schedule","TEXT NOT NULL DEFAULT '{}'")):
+                ("entries","loan_due","TEXT"),("users","loan_reminders","INTEGER NOT NULL DEFAULT 0"),("users","telegram_ui_version","INTEGER NOT NULL DEFAULT 1"),("users","telegram_management_version","INTEGER NOT NULL DEFAULT 1"),("users","telegram_schedule","TEXT NOT NULL DEFAULT '{}'"),("users","telegram_locale","TEXT NOT NULL DEFAULT 'en' CHECK(telegram_locale IN ('en','bn'))")):
                 have = {r[1] for r in store.conn.execute("PRAGMA table_info("+table+")")}
                 if col not in have: store.conn.execute("ALTER TABLE "+table+" ADD COLUMN "+col+" "+definition)
             store.conn.execute("""CREATE TRIGGER IF NOT EXISTS cancel_unlinked_loan_drafts

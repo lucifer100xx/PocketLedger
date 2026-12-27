@@ -47,3 +47,8 @@ Owner setup link rotated after live E2E test; test account deleted.
 - Private receipt upload/download/removal and own ZIP, validated bounded data and metadata-free JPEG, owner-scoped storage and deletion; no public links. Migration 008 is additive.
 - Confirmed 53/53 Python regression checks, PostgreSQL migration 008 create/reapply and scope/retention/duplicate guards, actual two-account HTTP receipt checks, Chromium slow session refresh and transient retry in 393px and 1440px viewports.
 - Production migration/deployment and actual bot receipts remain owner verification; no public signup/scheduler activation.
+
+### V3 Phase 6 — natural language and Bengali bot mode
+- Deterministic flexible loan/expense/income/transfer text recognition (Bangla numerals, spelling variants, variable word order, existing account wallet aliases), missing fields guided, explicit preview and confirmation, old syntax preserved. Per-account locale choice via Settings or /language; migration 009 additive. No cloud AI dependency.
+- Existing data and transaction semantics retained; no live sends or deployment.
+- Verified 62 Python regression tests, including actual locale/natural-language webhook to web state, two-user isolation, stale/retry and transfer; PostgreSQL 009 fresh/reapply/role-scope checks passed. Production migrations and deployment remain owner action.

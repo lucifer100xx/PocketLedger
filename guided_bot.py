@@ -10,6 +10,9 @@ import guided_planning as P
 import guided_schedules as SC
 import guided_receipts as RC
 import receipts as R
+import natural_loans as NL
+import natural_entries as NE
+import ui_locale as UI
 
 KINDS=("income","expense","transfer","lend","collect","borrow","repay")
 CATEGORIES={"income":["Salary","Freelance","Family","Business","Gift","Other"],
@@ -99,7 +102,9 @@ def start(c,u,tid,date,update,k,initial=None):
     stage,d=next_stage(c,u,{"kind":k,**(initial or {})})
     return put(c,u,tid,date,update,None,stage,d)
 def wallet_from_text(c,u,text):
-    rows=[w for w in c.select("wallets",[("user_id","eq",u)]) if L.person_key(w["name"])==L.person_key(text)]
+    ws=c.select("wallets",[("user_id","eq",u)]);key=L.person_key(text)
+    rows=[w for w in ws if L.person_key(w["name"])==key]
+    if not rows:rows=[w for w in ws if key in [L.person_key(a) for a in NL.WALLET_NAMES.get(L.person_key(w["name"]),[])]]
     if len(rows)!=1:raise L.Invalid("Choose one wallet by its exact name or button.")
     return rows[0]["id"]
 def entry_summary(c,u,e):
@@ -154,7 +159,7 @@ def management_advance(c,u,tid,date,update,r,action,value):
     elif action=="skip" and field in {"note","person","loan_due"}:p[field]=None if field=="loan_due" else ""
     elif action=="text":
         if field=="amount":p[field]=amount_text(L.amount(value))
-        elif field=="category":p[field]=L.category(value)
+        elif field=="category":p[field]=L.category(UI.canonical_category(value))
         elif field=="note":p[field]=L.clean(value,300)
         elif field=="person":p[field]=L.clean(value,100)
         elif field in {"day","loan_due"}:
@@ -210,7 +215,7 @@ def advance(c,u,tid,date,update,r,action,value=None):
             i=int(value)
             if not 0<=i<len(CATEGORIES[k]):raise L.Invalid("Choose a category.")
             d["category"]=CATEGORIES[k][i]
-        elif action=="text":d["category"]=L.category(value)
+        elif action=="text":d["category"]=L.category(UI.canonical_category(value))
         else:raise L.Invalid("Choose a category.")
     elif stage=="person" and action=="text":d["person"]=L.clean(value,100,True)
     elif stage in {"wallet","destination"}:
@@ -275,7 +280,9 @@ def menu_action(c,u,tid,date,update,name):
     if name in {"today","week","month"}:return report(c,u,name),section([[button("Reports","m:reports")]])
     if name=="due":return LB.due_report(c,u),section()
     if name=="schedule" or name.startswith("schedule:"):return SC.action(c,u,tid,date,update,name)
-    if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+os.getenv("PUBLIC_ORIGIN","https://pocketledger.zerostudio.tech").rstrip("/"),section([[button("Reminder preferences","m:schedule")]])
+    if name=="language":return "Choose language / ভাষা বেছে নিন",section([[button("বাংলা","m:lang:bn"),button("English","m:lang:en")]])
+    if name in {"lang:bn","lang:en"}:return UI.set_locale(c,u,tid,date,name.split(":")[1]),menu()[1]
+    if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+os.getenv("PUBLIC_ORIGIN","https://pocketledger.zerostudio.tech").rstrip("/"),section([[button("Reminder preferences","m:schedule")],[button("Language / ভাষা","m:language")]])
     return menu()
 def callback(c,u,tid,date,update,data):
     if data.startswith("m:"):return menu_action(c,u,tid,date,update,data[2:])
@@ -304,6 +311,10 @@ def text_input(c,u,tid,date,update,text,aliases):
         return advance(c,u,tid,date,update,r,"text",text)
     if low in {"income","expense","loan","transfer","আয়","আয়","খরচ"}:
         return menu_action(c,u,tid,date,update,{"আয়":"income","আয়":"income","খরচ":"expense","loan":"loans"}.get(low,low))
+    natural=NL.parse(text,c.select("wallets",[("user_id","eq",u)]))
+    if natural:
+        kind,initial=natural
+        return start(c,u,tid,date,update,kind,initial)
     m=re.fullmatch(r"(income|received|expense|spent|khoroch|খরচ|আয়|আয়|জমা)\s+([\d,.]+)(?:\s+(.*))?",text,re.I)
     if m:
         verb,a,desc=m.groups();k="expense" if verb.lower() in {"expense","spent","khoroch","খরচ"} else "income"
@@ -318,6 +329,14 @@ def text_input(c,u,tid,date,update,text,aliases):
             if len(found)==1:d["category"]=found.pop()
             d["note"]=desc
         return start(c,u,tid,date,update,k,d)
+    natural_transfer=NE.parse_transfer(text,c.select("wallets",[("user_id","eq",u)]))
+    if natural_transfer:
+        kind,initial=natural_transfer
+        return start(c,u,tid,date,update,kind,initial)
+    natural_entry=NE.parse(text,c.select("wallets",[("user_id","eq",u)]),aliases)
+    if natural_entry:
+        kind,initial=natural_entry
+        return start(c,u,tid,date,update,kind,initial)
     if re.fullmatch(r"[\d,.]+",text):return "Do you want to record income or expense? Choose a type first.",section([[button("Income","m:income"),button("Expense","m:expense")]])
     return None
 

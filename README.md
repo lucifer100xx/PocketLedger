@@ -113,3 +113,16 @@ In web Transactions, attach a receipt to an existing entry, then confirm the upl
 Before deployment, back up the database and apply only missing migrations in order, including `202612270008_private_receipts.sql` after 007. Install requirements and redeploy, retaining private credential variables. The existing webhook configuration must allow message and callback_query. No scheduler or public signup is enabled by this change. On authenticated reload, the initial neutral loading screen hides both sign-in and financial content until session validation; transient failures offer retry instead of a misleading sign-in flash.
 
 QA: `python -m unittest discover -s tests -v`, `node tests/postgres-receipts.mjs`, and `node tests/browser-auth-refresh.mjs` (Playwright with a Chromium executable). Use isolated fixtures only.
+
+## V3 Phase 6 — natural Bangla/Banglish entries and bot language
+
+Use Settings → Language / ভাষা (or `/language`) and choose বাংলা or English. The selection follows your linked account; English remains the default. Apply migration `202612280009_telegram_locale.sql` after 008 before redeploying. The bot accepts Bangla, Banglish and English input independently of the display language; known category names and wallet aliases are resolved only within your own account. User-entered names and notes are not changed in the ledger.
+
+Examples (common deterministic language patterns; not an AI model):
+- `Dhar dilam Rohan ke 500 TK cash` or `Rohan ke 500 TK dhar dilam cash theke`
+- `রোহানকে ৫০০ টাকা বিকাশ থেকে ধার দিলাম` / `রোহানের কাছ থেকে ১০০০ টাকা ধার নিলাম`
+- `Rohan theke 200 tk ferot pailam` / `Dhar er TK ferot pailam`
+- `খাবারে ১০০ টাকা খরচ করলাম cash থেকে` / `baba theke 500 tk pailam bkash e`
+- `cash theke bkash e 500 tk transfer korlam`
+
+Natural-language forms detect clear actions and amounts; missing names, wallets or types are asked through guided forms, multiple wallets/amounts or uncertain directions are not silently guessed. Confirm the preview; nothing is saved without confirmation for natural-language forms. Explicit older `/lend`, compact aliases, +/− and transfer syntax retain their existing behavior. Bangla menu, prompts, common validation messages, reports and reminder settings use localized labels; commands, custom names/notes and unsupported technical errors retain their original text. No external AI API, bank/MFS transfer or real payment occurs.

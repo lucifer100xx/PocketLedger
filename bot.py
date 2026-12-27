@@ -4,6 +4,7 @@ from decimal import Decimal
 import ledger as L
 import loans_bot as LB
 import guided_bot as GB
+import ui_locale as UI
 ALIASES={"food":"Food","lunch":"Food","dinner":"Food","breakfast":"Food","khawa":"Food","khabar":"Food","খাবার":"Food","খাওয়া":"Food","riksha":"Transport","rickshaw":"Transport","bus":"Transport","uber":"Transport","transport":"Transport","রিকশা":"Transport","ভাড়া":"Transport","study":"Education","education":"Education","book":"Education","university":"Education","shopping":"Shopping","bill":"Bills","internet":"Bills","subscription":"Subscriptions","medicine":"Health","health":"Health","rent":"Housing","salary":"Salary","freelance":"Freelance","business":"Business","baba":"Family","ma":"Family","maa":"Family","mother":"Family","father":"Family","বাবা":"Family","মা":"Family","gift":"Gift"}
 def parse(c,u,text):
     text=text.translate(L.DIGITS).strip().replace("−","-")
@@ -59,7 +60,7 @@ def callback_handle(update):
             text=str(e) if isinstance(e,L.Invalid) else "Invalid or stale button. Open the menu."
             return tid,text,u,GB.section()
 
-def handle(update):
+def _handle(update):
     if update.get("callback_query"):return callback_handle(update)
     msg=update.get("message") or {};chat=msg.get("chat") or {};sender=msg.get("from") or {}
     if chat.get("type")!="private" or type(sender.get("id")) is not int or chat.get("id")!=sender["id"] or sender["id"]<=0:return None
@@ -95,6 +96,9 @@ def handle(update):
             if cmd in {"/start","/menu"}:
                 title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"home")
                 return tid,title,u,keys
+            if cmd=="/language":
+                title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"language")
+                return tid,title,u,keys
             if cmd=="/help":return tid,LB.HELP+"\n/menu opens the button-first guided menu.",u,GB.section()
             if cmd in {"/balance","/wallets"}:
                 ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"]),u
@@ -125,6 +129,19 @@ def handle(update):
                         reply+=f"\nBudget alert: {b['category']} {b['period']} {b['spent']*100//b['limit_amount']}% used."
             return tid,reply,u
         except L.Invalid as e:return tid,str(e),u
+def handle(update):
+    result=_handle(update)
+    if not result:return result
+    lang="en"
+    if len(result)>=3 and type(result[2]) is int:
+        try:
+            with L.connect() as c:lang=UI.locale(c,result[2],result[0],message_date(update))
+        except Exception:lang="en"  # Presentation lookup must not suppress an already committed reply.
+    else:
+        sender=((update.get("callback_query") or {}).get("from") or (update.get("message") or {}).get("from") or {})
+        if isinstance(sender,dict) and str(sender.get("language_code","")).lower().startswith("bn"):lang="bn"
+    return UI.localize(result,lang)
+
 def deliverable(result, message_date=None):
     if not result:return False
     if len(result)==2:return True

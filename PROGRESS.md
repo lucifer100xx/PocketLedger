@@ -42,3 +42,8 @@ Owner setup link rotated after live E2E test; test account deleted.
 - Guided create/edit/pause/resume/delete of recurring expense/income templates with scoped snapshot-confirmation; templates do not automatically record ledger entries.
 - Opt-in due/budget/daily/weekly summary preferences, configurable 08–21 Dhaka send hour, quiet hours, private aggregate messages, unlink reset, bounded rotating scan, atomic at-most-once reservation. Added explicit trusted external runner; existing global daily-summary switch does not opt users in. No public endpoint.
 - Additive migration 007, mock private scheduler and webhook tests, isolated PostgreSQL tests. No live deployment, bot notification, credentials or signup change. Receipt attachments/privacy controls remain subsequent work.
+
+### V3 Phase 5 — receipt and auth refresh
+- Private receipt upload/download/removal and own ZIP, validated bounded data and metadata-free JPEG, owner-scoped storage and deletion; no public links. Migration 008 is additive.
+- Confirmed 53/53 Python regression checks, PostgreSQL migration 008 create/reapply and scope/retention/duplicate guards, actual two-account HTTP receipt checks, Chromium slow session refresh and transient retry in 393px and 1440px viewports.
+- Production migration/deployment and actual bot receipts remain owner verification; no public signup/scheduler activation.

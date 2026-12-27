@@ -8,6 +8,8 @@ import guided_store as G
 import guided_management as M
 import guided_planning as P
 import guided_schedules as SC
+import guided_receipts as RC
+import receipts as R
 
 KINDS=("income","expense","transfer","lend","collect","borrow","repay")
 CATEGORIES={"income":["Salary","Freelance","Family","Business","Gift","Other"],
@@ -55,6 +57,7 @@ def form(c,u,r):
     if d.get("operation") in M.OPERATIONS:return management_form(c,u,r)
     if d.get("operation") in P.OPERATIONS:return P.form(c,u,r)
     if d.get("operation")=="schedule_pref":return SC.form(c,u,r)
+    if d.get("operation")=="receipt_attach":return RC.form(c,u,r)
     k=d.get("kind");stage=r["stage"];prefix=LABEL.get(k,"Entry")+" · "+stage.title()+"\n"
     b=lambda label,action,value=None:fb(r,label,action,value)
     rows=[]
@@ -170,6 +173,8 @@ def details(c,u,e):
         [button("Edit person",f"m:edit:{eid}:person"),button("Edit date",f"m:edit:{eid}:day")]]
     if e["kind"]=="transfer":rows.append([button("Edit destination",f"m:edit:{eid}:to_wallet")])
     if e["kind"] in {"lend","borrow"}:rows.append([button("Edit due date",f"m:edit:{eid}:loan_due")])
+    if R.ready(c,u):
+        rows.append([button("Receipt attached · view on website","m:settings") if R.has(c,u,eid) else button("Attach receipt",f"m:receipt:{eid}")])
     rows.append([button("Delete entry",f"m:delete:{eid}"),button("History","m:history")])
     return entry_summary(c,u,e),section(rows)
 
@@ -186,6 +191,7 @@ def advance(c,u,tid,date,update,r,action,value=None):
     if d.get("operation") in M.OPERATIONS:return management_advance(c,u,tid,date,update,r,action,value)
     if d.get("operation") in P.OPERATIONS:return P.advance(c,u,tid,date,update,r,action,value)
     if d.get("operation")=="schedule_pref":return SC.advance(c,u,tid,date,update,r,action,value)
+    if d.get("operation")=="receipt_attach":return RC.advance(c,u,tid,date,update,r,action,value)
     if action=="confirm":
         result=G.confirm(c,u,tid,date,update,r["token"],r["version"])
         if result["status"]=="saved":return f"Saved {LABEL[k]}: {L.money(d['entry']['amount'])}. Your web ledger is updated.",section([[button("Wallets","m:wallets"),button("History","m:history")]])
@@ -248,6 +254,7 @@ def menu_action(c,u,tid,date,update,name):
     if name in P.KEYS:return P.listing(c,u,name)
     if name.startswith(("planadd:","planview:","planedit:","plandelete:","planpause:")):return P.action(c,u,tid,date,update,name)
     if name=="history":return history_result(L.list_entries(c,u))
+    if name.startswith("receipt:"):return RC.start(c,u,tid,date,update,name.split(":")[1])
     if name.startswith("entry:"):return details(c,u,M.get_entry(c,u,name.split(":")[1]))
     if name.startswith("edit:"):
         M.require_ready(c,u);bits=name.split(":")

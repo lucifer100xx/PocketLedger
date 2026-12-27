@@ -6,3 +6,5 @@
 .loan-direction{border-bottom:1px solid var(--border);padding-bottom:6px}
 .loan-direction p{margin-top:6px}
 .loan-dates .line-item{flex-wrap:wrap}
+
+.auth-pending-card{max-width:320px;text-align:center;box-shadow:none}.auth-pending-card .brand{justify-content:center}.auth-pending-card p{margin:24px 0 8px}.auth-pending-card button{margin-top:10px;width:100%}

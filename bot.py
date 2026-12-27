@@ -66,6 +66,17 @@ def handle(update):
     if type(update.get("update_id")) is not int or update["update_id"]<0:return None
     tid=sender["id"];text=msg.get("text");message_date=msg.get("date")
     if type(message_date) is not int:return None
+    photos=msg.get("photo")
+    if isinstance(photos,list) and photos and len(photos)<=20:
+        import guided_receipts as RC
+        with L.connect(True) as c:
+            u=L.user_by_telegram(c,tid,message_date)
+            if not u:return tid,"Link your own PocketLedger account first."
+            if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Wait a minute.",u
+            try:
+                result=RC.photo(c,u,tid,message_date,update["update_id"],photos)
+                return (tid,result[0],u,*result[1:])
+            except L.Invalid as e:return tid,str(e),u,GB.section()
     if not isinstance(text,str) or len(text)>1000:return None
     text=text.strip().translate(L.DIGITS);bits=text.split(maxsplit=1);cmd=bits[0].split("@")[0].lower() if bits else ""
     arg=bits[1] if len(bits)>1 else ""

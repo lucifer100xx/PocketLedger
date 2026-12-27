@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, parse_qs
 from http.cookies import SimpleCookie
 from decimal import Decimal
 import ledger as L
+import receipts as R
 
 ROOT = Path(__file__).resolve().parent
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
@@ -172,7 +173,17 @@ class Handler(BaseHTTPRequestHandler):
             if not u: return self.json({"error": "Sign in required."}, 401)
             with L.connect() as c:
                 if p == "/api/state":
-                    return self.json(L.state(c, u, q.get("month", [None])[0]))
+                    state=L.state(c,u,q.get("month",[None])[0]);state["receipt_ids"]=R.ids(c,u);state["receipts_available"]=R.ready(c,u)
+                    return self.json(state)
+                if p=="/api/receipt":
+                    data=R.fetch(c,u,q.get("entry",[""])[0])
+                    return self.send(200,data,"image/jpeg",{"Content-Disposition":"attachment; filename=receipt.jpg"})
+                if p=="/api/receipts/export":
+                    f=io.BytesIO()
+                    with zipfile.ZipFile(f,"w",zipfile.ZIP_DEFLATED) as z:
+                        for r in R.rows(c,u,True):
+                            data=R.fetch(c,u,r["entry_id"]);z.writestr(f"entry-{r['entry_id']}.jpg",data)
+                    return self.send(200,f.getvalue(),"application/zip",{"Content-Disposition":"attachment; filename=pocketledger-receipts.zip"})
                 if p in {"/api/export.csv", "/api/export.xlsx"}:
                     st, en = L.month_range(q.get("month", [None])[0])
                     entries = L.list_entries(c, u, st, en)
@@ -227,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.start_session(*auth)
             u = self.user()
             if not u: return self.json({"error": "Sign in required."}, 401)
-            if p in {"/api/telegram/link","/api/telegram/confirm","/api/recovery/create","/api/account/delete","/api/password"} and not throttle((u,p),8,600):
+            if p in {"/api/telegram/link","/api/telegram/confirm","/api/recovery/create","/api/account/delete","/api/password","/api/receipt/add","/api/receipt/delete"} and not throttle((u,p),8,600):
                 return self.json({"error":"Too many attempts. Try again later."},429)
             with L.connect(True) as c:
                 if p == "/api/logout":
@@ -239,6 +250,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif p == "/api/entries": L.add_entry(c, u, d)
                 elif p == "/api/entries/edit": L.edit_entry(c, u, int(d["id"]), d)
                 elif p == "/api/entries/delete": L.delete_entry(c, u, int(d["id"]))
+                elif p=="/api/receipt/add":
+                    if d.get("confirm") is not True:raise L.Invalid("Confirm receipt upload.")
+                    R.entry(c,u,d.get("entry_id"));R.save(c,u,d.get("entry_id"),R.from_web(d))
+                elif p=="/api/receipt/delete":
+                    if d.get("confirm") is not True:raise L.Invalid("Confirm receipt removal.")
+                    R.remove(c,u,d.get("entry_id"))
                 elif p == "/api/wallets": L.add_wallet(c, u, d)
                 elif p == "/api/wallets/edit": L.update_wallet(c, u, d["id"], d)
                 elif p == "/api/wallets/reconcile": L.reconcile(c, u, d["id"], d["actual"])

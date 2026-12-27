@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 TABLES = {"users", "sessions", "links", "wallets", "entries", "budgets",
-          "goals", "recurring", "bot_state", "notifications", "audit", "rate_limits", "telegram_loan_drafts", "telegram_ui"}
+          "goals", "recurring", "bot_state", "notifications", "audit", "rate_limits", "telegram_loan_drafts", "telegram_ui", "receipts"}
 
 
 class Conflict(Exception):
@@ -58,10 +58,10 @@ class SqliteStore:
                 raise StoreError(f"Unknown operator {op}")
         return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
-    def select(self, table, filters=None, order=None, limit=None):
+    def select(self, table, filters=None, order=None, limit=None, columns=None):
         _check_table(table)
         where, params = self._where(filters)
-        sql = f"SELECT * FROM {table}{where}"
+        sql = f"SELECT {','.join(columns) if columns else '*'} FROM {table}{where}"
         if order:
             sql += " ORDER BY " + ",".join(
                 f"{c} {'DESC' if d else 'ASC'}" for c, d in order)
@@ -78,7 +78,7 @@ class SqliteStore:
             cur = self.conn.execute(sql, [row[c] for c in cols])
         except sqlite3.IntegrityError as e:
             raise Conflict(str(e))
-        if "id" in row or table in ("sessions", "links", "bot_state", "notifications"):
+        if "id" in row or table in ("sessions", "links", "bot_state", "notifications", "receipts"):
             return dict(row)
         got = self.select(table, [("id", "eq", cur.lastrowid)])
         return got[0] if got else {**row, "id": cur.lastrowid}
@@ -133,6 +133,9 @@ CREATE TABLE IF NOT EXISTS links(code TEXT PRIMARY KEY,user_id INTEGER NOT NULL 
 CREATE TABLE IF NOT EXISTS wallets(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL COLLATE NOCASE,kind TEXT NOT NULL,opening INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id,name), UNIQUE(user_id,id));
 CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),wallet_id INTEGER NOT NULL,to_wallet INTEGER,category TEXT NOT NULL,note TEXT NOT NULL,person TEXT NOT NULL DEFAULT '',day TEXT NOT NULL,source TEXT NOT NULL,created TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,ref TEXT, UNIQUE(user_id,ref), FOREIGN KEY(user_id,wallet_id) REFERENCES wallets(user_id,id),FOREIGN KEY(user_id,to_wallet) REFERENCES wallets(user_id,id));
 CREATE INDEX IF NOT EXISTS entries_user_day ON entries(user_id,day,deleted);
+CREATE UNIQUE INDEX IF NOT EXISTS entries_user_id ON entries(user_id,id);
+CREATE TABLE IF NOT EXISTS receipts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,entry_id INTEGER NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL,PRIMARY KEY(user_id,entry_id),FOREIGN KEY(user_id,entry_id) REFERENCES entries(user_id,id) ON DELETE CASCADE);
+CREATE TRIGGER IF NOT EXISTS remove_receipt_on_entry_delete AFTER UPDATE OF deleted ON entries WHEN NEW.deleted=1 BEGIN DELETE FROM receipts WHERE user_id=NEW.user_id AND entry_id=NEW.id; END;
 CREATE TABLE IF NOT EXISTS budgets(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,category TEXT NOT NULL,period TEXT NOT NULL,limit_amount INTEGER NOT NULL,UNIQUE(user_id,category,period));
 CREATE TABLE IF NOT EXISTS goals(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,target INTEGER NOT NULL,saved INTEGER NOT NULL DEFAULT 0,due TEXT);
 CREATE TABLE IF NOT EXISTS recurring(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,kind TEXT NOT NULL,amount INTEGER NOT NULL,wallet_id INTEGER NOT NULL,category TEXT NOT NULL,due TEXT NOT NULL,interval TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,FOREIGN KEY(user_id,wallet_id) REFERENCES wallets(user_id,id));
@@ -185,7 +188,7 @@ class SupabaseStore:
         return params
 
     def _request(self, method, table, params=None, body=None, prefer=None, rpc=False, count=False):
-        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan", "ui_put", "ui_commit", "ui_manage", "ui_plan", "ui_recurring", "schedule_claim"}
+        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan", "ui_put", "ui_commit", "ui_manage", "ui_plan", "ui_recurring", "schedule_claim", "receipt_save"}
         if rpc and table not in rpcs: raise StoreError("Unknown RPC.")
         url = f"{self.base}/rpc/pocketledger_{table}" if rpc else f"{self.base}/{self._physical(table)}"
         if params:
@@ -221,8 +224,8 @@ class SupabaseStore:
     def rpc(self, name, body):
         return self._request('POST', name, body=body, rpc=True)
 
-    def select(self, table, filters=None, order=None, limit=None):
-        params = [("select", "*")] + self._filter_params(filters)
+    def select(self, table, filters=None, order=None, limit=None, columns=None):
+        params = [("select", ",".join(columns) if columns else "*")] + self._filter_params(filters)
         if order:
             params.append(("order", ",".join(
                 f"{c}.{'desc' if d else 'asc'}" for c, d in order)))

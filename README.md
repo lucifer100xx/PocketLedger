@@ -25,7 +25,16 @@ Examples:
 - `-100 food bkash` (food expense from bKash)
 - `-৫০ riksha` (Bangla digits / Banglish transport)
 - `transfer 500 cash to nagad` (own-account transfer, not spending)
-- `/balance`, `/today`, `/month`, `/wallets`, `/undo`, `/due`, `/help`
+- `lend 1000 to Rahim bkash` (money you lent)
+- `collect 300 from Rahim cash` (money returned to you)
+- `borrow 500 from Karim cash` (money you borrowed)
+- `repay 200 to Karim bkash` (money you returned)
+- `/loans`, `/loan Rahim` (all-time balances and history), `/due`
+- `/balance`, `/today`, `/month`, `/wallets`, `/undo`, `/help`
+
+**Loans:** each loan command first shows a private ledger preview; copy its `/confirmloan CODE` or `/cancelloan CODE` within 10 minutes. Wallet balances and web records change only when confirmed. Replayed commands/confirmations do not create duplicate entries. Amounts support Bangla digits (e.g. `lend ১০০০ to Rahim bkash`). Wallet defaults to your selected wallet if omitted; use `via Personal bKash` for a precise multi-word wallet and quotes around a person if their name ends with a wallet name (e.g. `borrow 500 from "Rahim Cash" via Bank`). Add `due YYYY-MM-DD` after a lending or borrowing entry; repayments do not have their own due date. Case/spacing-insensitive exact person matching and oldest-principal-first settlement calculate partial, settled and overdue balances. Telegram rejects a collection/repayment exceeding that direction's outstanding total; existing legacy negative dues remain visible as Needs review. Use `/loans page 2` and `/loan Rahim page 2` for longer histories. `/undo` reverses your last eligible Telegram entry; a principal with a dependent settlement must be corrected through the website first.
+
+`/due` shows today's and overdue loan obligations as well as recurring items. `/loanreminders on` opts into private loan details in the optional daily **local polling worker** summary; `off` disables them. It never contacts debtors. The existing worker also requires operator opt-in `TELEGRAM_DAILY_SUMMARY=1`; in Vercel webhook mode, automatic scheduled reminders are not configured by this release, while manual /due works anytime. Do not run a polling worker alongside a live webhook. Loan entries are bookkeeping only, not bank/MFS transfers.
 
 Unrecognized descriptions go into Other; users can edit them on the website. Parsing uses rules, not an AI API. Income descriptions can become source labels. Amounts use integer poisha. Wallet balances can become negative to faithfully represent ledger corrections; reconcile to actual balances. Loans and transfer entries affect balances but aren't ordinary income/expenses. A savings goal is an earmark, not an actual wallet transfer. Recurring due items are only recorded when confirmed; daily summaries and due reminders after 21:00 Dhaka time are off by default for privacy; the optional single polling worker can enable them via TELEGRAM_DAILY_SUMMARY=1. The bot reports budget limits at 80%+ on user-initiated expenses. It uses long polling; do not run multiple workers for one bot.
 
@@ -38,7 +47,7 @@ Unrecognized descriptions go into Other; users can edit them on the website. Par
 - Income sources, CSV and XLSX exports, browser Print → Save PDF
 - Personal JSON backup export; local-only restore to an unused account. Online restore is paused pending transactional implementation.
 - Three themes, responsive mobile navigation, private sign-in and Telegram linking
-- Website overview refreshes every 15 seconds while visible; other views refresh manually or upon mutations.
+- Visible Overview, Loans & dues, and Transactions refresh every 15 seconds while idle (not during editing); opening Loans or Transactions refreshes immediately, and Loans also provides a Refresh button. Loan due dates are included in exports and personal backups.
 
 ## Configuration
 Set these as environment variables (not command arguments for secrets; do not commit .env):
@@ -56,14 +65,14 @@ Set these as environment variables (not command arguments for secrets; do not co
 | TELEGRAM_BOT_USERNAME | empty; bot name for the deep link |
 | TELEGRAM_BOT_TOKEN | required for worker only |
 
-Production deployment: Vercel Python function (`api/index.py`, all routes rewritten to it) + Supabase Postgres. Apply `supabase/migrations/202612260001_pocketledger.sql` followed by `202612260002_public_pairing.sql` (existing install: only the second migration), then set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PUBLIC_ORIGIN=https://pocketledger.zerostudio.tech`, `COOKIE_SECURE=1`, `PUBLIC_SIGNUP=0`, `POCKETLEDGER_SETUP_TOKEN_HASH` (sha256 hex of a one-time token) and `POCKETLEDGER_SETUP_EXPIRES` (unix time) in the hosting environment. Tables are `pocketledger_*` with RLS enabled and no anon policies; only the server's service-role key can reach them. `/health` queries the database, so an uptime ping keeps the free Supabase project awake. Telegram in production uses the webhook (`POST /api/telegram/webhook`, `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET` env, set the webhook with Telegram's setWebhook and the same secret); locally `python bot.py` long-polls instead. Personal backup files contain sensitive financial information; store them securely.
+Production deployment: Vercel Python function (`api/index.py`, all routes rewritten to it) + Supabase Postgres. For a fresh database apply `supabase/migrations/202612260001_pocketledger.sql`, `202612260002_public_pairing.sql`, then `202612270003_telegram_loans.sql` in order. An existing paired install should apply **only the new `202612270003_telegram_loans.sql` migration**. Back up first; run the new migration before testing the updated bot or deploying this revision. If Git-linked Vercel deploys code before migration, ordinary ledger entries remain compatible; new Telegram loan confirmations and due dates ask the operator to apply the missing migration. Do not reset the production database or Telegram binding. Then retain/set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PUBLIC_ORIGIN=https://pocketledger.zerostudio.tech`, `COOKIE_SECURE=1`, `PUBLIC_SIGNUP=0`, `POCKETLEDGER_SETUP_TOKEN_HASH` (sha256 hex of a one-time token) and `POCKETLEDGER_SETUP_EXPIRES` (unix time) in the hosting environment. Tables are `pocketledger_*` with RLS enabled and no anon policies; only the server's service-role key can reach them. `/health` queries the database, so an uptime ping keeps the free Supabase project awake. Telegram in production uses the webhook (`POST /api/telegram/webhook`, `TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET` env, set the webhook with Telegram's setWebhook and the same secret); locally `python bot.py` long-polls instead. Personal backup files contain sensitive financial information; store them securely.
 
 ## Test
 ```
 python -m unittest discover -s tests -v
 node --check web/app.js
 ```
-Tests use disposable DBs and mock Telegram updates; no live bot token, bank connection, or real payment. See PROGRESS.md.
+Optional isolated PostgreSQL checks: `node tests/postgres-smoke.mjs` and `node tests/postgres-loans.mjs` (install PGlite in a disposable tools directory). Browser QA: `node tests/browser-smoke.mjs` with Playwright + Chromium. See PUBLIC_BETA.md for module environment variables. Tests use disposable DBs and mock Telegram updates; no live bot token, bank connection, or real payment. See PROGRESS.md.
 
 ## Public beta: one bot, independent user profiles
 

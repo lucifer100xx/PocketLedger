@@ -1,4 +1,4 @@
-import json, tempfile, unittest, time, threading, urllib.request, urllib.error, http.cookiejar
+import json, re, tempfile, unittest, time, threading, urllib.request, urllib.error, http.cookiejar
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -123,5 +123,34 @@ class PublicPairingTests(unittest.TestCase):
             self.assertEqual(self.req(a,'/api/telegram/webhook',event,False,{'X-Telegram-Bot-Api-Secret-Token':'fixture-secret'})[0],200)
             self.assertEqual(send.call_count,2)
             self.assertEqual(sum(w['balance'] for w in self.req(a,'/api/state')[1]['wallets']),50000)
+
+    def test_loan_webhook_confirmation_and_web_state(self):
+        self.owner();a,b=self.client(),self.client()
+        self.register(a,'loan-alice');self.register(b,'loan-bob');self.pair(a,101,1);self.pair(b,202,2)
+        headers={'X-Telegram-Bot-Api-Secret-Token':'fixture-secret'}
+        with patch.dict('os.environ',{'TELEGRAM_BOT_TOKEN':'test-token-only','TELEGRAM_WEBHOOK_SECRET':'fixture-secret'}),patch('bot.api',return_value=True) as send:
+            def webhook(n,tid,text):
+                self.assertEqual(self.req(a,'/api/telegram/webhook',self.upd(n,tid,text),False,headers)[0],200)
+                return send.call_args.args[2]['text']
+            preview=webhook(10,101,'lend 1000 to Rahim bkash due '+L.today())
+            code=re.search(r'/confirmloan ([A-F0-9]{8})',preview).group(1)
+            self.assertIn('No balance changed',preview)
+            self.assertEqual(self.req(a,'/api/state')[1]['entries'],[])
+            self.assertIn('unavailable',webhook(11,202,'/confirmloan '+code))
+            self.assertIn('Saved',webhook(12,101,'/confirmloan '+code))
+            self.assertIn('Already confirmed',webhook(12,101,'/confirmloan '+code))
+            preview=webhook(13,101,'collect 300 from Rahim cash')
+            self.assertIn('No balance changed',preview)
+            code2=re.search(r'/confirmloan ([A-F0-9]{8})',preview).group(1)
+            self.assertIn('Saved',webhook(14,101,'/confirmloan '+code2))
+        state=self.req(a,'/api/state')[1]
+        self.assertEqual(state['debts']['Rahim']['receivable'],70000)
+        self.assertEqual(state['debts']['Rahim']['next_due'],L.today())
+        self.assertEqual(state['summary']['income'],0)
+        self.assertEqual(state['summary']['expenses'],0)
+        self.assertEqual(sum(w['balance'] for w in state['wallets']),-70000)
+        self.assertEqual(self.req(b,'/api/state')[1]['debts'],{})
+        self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
+        self.assertIn(b'Loan due date',self.req(a,'/api/export.csv')[1])
 
 if __name__=='__main__':unittest.main()

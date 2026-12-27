@@ -176,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p in {"/api/export.csv", "/api/export.xlsx"}:
                     st, en = L.month_range(q.get("month", [None])[0])
                     entries = L.list_entries(c, u, st, en)
-                    rows = [["Date", "Type", "Account", "Destination", "Category", "Description", "Person", "Amount BDT", "Source"]] + [[e["day"], e["kind"], e["wallet"], e["destination"] or "", e["category"], e["note"], e["person"], Decimal(e["amount"]) / 100, e["source"]] for e in entries]
+                    rows = [["Date", "Type", "Account", "Destination", "Category", "Description", "Person", "Amount BDT", "Source", "Loan due date"]] + [[e["day"], e["kind"], e["wallet"], e["destination"] or "", e["category"], e["note"], e["person"], Decimal(e["amount"]) / 100, e["source"], e.get("loan_due") or ""] for e in entries]
                     if p.endswith("xlsx"):
                         return self.send(200, xlsx(rows), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", {"Content-Disposition": "attachment; filename=pocketledger.xlsx"})
                     f = io.StringIO()

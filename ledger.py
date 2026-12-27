@@ -14,6 +14,8 @@ from store import Conflict  # noqa: F401
 try: TZ = ZoneInfo("Asia/Dhaka")
 except ZoneInfoNotFoundError: TZ = timezone(timedelta(hours=6))
 DB = os.getenv("LEDGER_DB", "data/pocketledger.sqlite")
+LOAN_KINDS = {"lend", "collect", "borrow", "repay"}
+LOAN_TTL = 600
 KINDS = {"income", "expense", "transfer", "lend", "collect", "borrow", "repay", "adjust_in", "adjust_out"}
 DEFAULT_WALLETS = [("Cash", "cash"), ("Bank", "bank"), ("bKash", "mfs"), ("Nagad", "mfs"), ("Rocket", "mfs")]
 DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
@@ -206,6 +208,15 @@ def reconcile(c, u, w, actual):
 
 def category(v): return clean(v or "Other", 60, True)
 
+def loan_schema_ready(c,u):
+    if not isinstance(c,_store.SupabaseStore):return True
+    rows=c.select("users",[("id","eq",u)],limit=1)
+    return bool(rows and "loan_reminders" in rows[0])
+
+def require_loan_schema(c,u):
+    if not loan_schema_ready(c,u):
+        raise Invalid("Loan confirmations and due dates require the PocketLedger Telegram-loans database migration. Existing balances are unchanged.")
+
 def entry_values(c, u, p):
     k = p.get("kind")
     if k not in KINDS: raise Invalid("Unknown transaction type.")
@@ -216,8 +227,14 @@ def entry_values(c, u, p):
     day = valid_date(p.get("day") or today())
     if day > today(): raise Invalid("Future entries belong in recurring reminders.")
     person = clean(p.get("person", ""), 100)
-    if k in {"lend", "collect", "borrow", "repay"} and not person: raise Invalid("Enter a person.")
-    return {"kind": k, "amount": a, "wallet_id": w, "to_wallet": to, "category": category(p.get("category")), "note": clean(p.get("note", ""), 300), "person": person, "day": day}
+    if k in LOAN_KINDS:
+        person = " ".join(person.split())
+        if not person: raise Invalid("Enter a person.")
+    loan_due = valid_date(p["loan_due"]) if p.get("loan_due") else None
+    if loan_due and k not in {"lend","borrow"}: raise Invalid("A due date belongs to lending or borrowing, not a settlement.")
+    if loan_due and loan_due < day: raise Invalid("Loan due date cannot be before the entry date.")
+    if loan_due: require_loan_schema(c,u)
+    return {"kind": k, "amount": a, "wallet_id": w, "to_wallet": to, "category": category(p.get("category")), "note": clean(p.get("note", ""), 300), "person": person, "day": day, "loan_due": loan_due}
 
 def audit(c, u, action, e=None):
     c.insert("audit", {"user_id": u, "action": action, "entry_id": e, "created": now().isoformat()})
@@ -226,7 +243,11 @@ def add_entry(c, u, p, source="web", ref=None):
     if ref:
         found = c.select("entries", [("user_id", "eq", u), ("ref", "eq", ref)], limit=1)
         if found: return found[0]["id"], False
-    row = {"user_id": u, **entry_values(c, u, p), "source": source, "created": now().isoformat(), "deleted": 0, "ref": ref}
+    values=entry_values(c,u,p)
+    # Avoid writing a newly added column for ordinary undated records until the
+    # operator applies the additive production migration.
+    if values["loan_due"] is None:values.pop("loan_due")
+    row = {"user_id": u, **values, "source": source, "created": now().isoformat(), "deleted": 0, "ref": ref}
     try:
         e = c.insert("entries", row)["id"]
     except Conflict:
@@ -238,7 +259,11 @@ def add_entry(c, u, p, source="web", ref=None):
     return e, True
 
 def edit_entry(c, u, e, p):
-    rows = c.update("entries", [("id", "eq", e), ("user_id", "eq", u), ("deleted", "eq", 0)], entry_values(c, u, p))
+    values=entry_values(c,u,p)
+    filters=[("id","eq",e),("user_id","eq",u),("deleted","eq",0)]
+    if values["loan_due"] is None and isinstance(c,_store.SupabaseStore) and not loan_schema_ready(c,u):
+        values.pop("loan_due")
+    rows = c.update("entries", filters, values)
     if not rows: raise Invalid("Entry not found.")
     audit(c, u, "edit", e)
 
@@ -274,15 +299,152 @@ def month_range(month=None):
     except (ValueError, TypeError): raise Invalid("Invalid month.")
     return d.isoformat(), d.replace(day=calendar.monthrange(d.year, d.month)[1]).isoformat()
 
+def person_key(person): return " ".join(person.split()).lower()
+
+def loan_entries(c, u, person=None):
+    rows = c.select("entries", [("user_id","eq",u),("deleted","eq",0),("kind","in",sorted(LOAN_KINDS))],
+                    order=[("day",False),("id",False)])
+    names = {w["id"]: w["name"] for w in c.select("wallets",[("user_id","eq",u)])}
+    for e in rows: e["wallet"] = names.get(e["wallet_id"],"")
+    return [e for e in rows if person is None or person_key(e["person"]) == person_key(person)]
+
 def debts(c, u):
-    out = {}
-    for e in list_entries(c, u):
-        k, p = e["kind"], e["person"]
-        if k not in {"lend", "collect", "borrow", "repay"}: continue
-        a = e["amount"]; v = out.setdefault(p, {"receivable": 0, "payable": 0})
-        if k in {"lend", "collect"}: v["receivable"] += a * (1 if k == "lend" else -1)
-        else: v["payable"] += a * (1 if k == "borrow" else -1)
+    # Case/spacing matching without rewriting history. Settlement amounts are
+    # allocated FIFO to original principal entries separately in both directions.
+    grouped = {}
+    for e in loan_entries(c,u):
+        grouped.setdefault(person_key(e["person"]),{"name":" ".join(e["person"].split()),"entries":[]})["entries"].append(e)
+    out={}
+    for g in grouped.values():
+        d={}
+        for principal,settlement,direction in (("lend","collect","receivable"),("borrow","repay","payable")):
+            originals=[e for e in g["entries"] if e["kind"]==principal]
+            total=sum(e["amount"] for e in originals)
+            paid=sum(e["amount"] for e in g["entries"] if e["kind"]==settlement)
+            d[direction]=total-paid;d[principal+"_total"]=total;d[settlement+"_total"]=paid
+            credit=paid;items=[]
+            for e in originals:
+                allocated=min(credit,e["amount"]);credit-=allocated;remaining=e["amount"]-allocated
+                if remaining>0 and e.get("loan_due"):
+                    items.append({"id":e["id"],"due":e["loan_due"],"remaining":remaining,"direction":direction})
+            d[direction+"_due_items"]=items
+            d["overdue_"+direction]=sum(i["remaining"] for i in items if i["due"]<today())
+        d["due_items"]=sorted(d["receivable_due_items"]+d["payable_due_items"],key=lambda i:(i["due"],i["id"]))
+        d["next_due"]=d["due_items"][0]["due"] if d["due_items"] else None
+        out[g["name"]]=d
     return out
+
+def debt_for(c,u,person):
+    return next((d for name,d in debts(c,u).items() if person_key(name)==person_key(person)),None)
+
+def loan_status(d, direction):
+    principal,settlement=("lend","collect") if direction=="receivable" else ("borrow","repay")
+    remaining=d[direction]
+    if remaining<0:return "Needs review (excess settlement)"
+    if remaining==0:return "Settled" if d[principal+"_total"] else "None"
+    if d["overdue_"+direction]>0:return "Overdue · partially settled" if d[settlement+"_total"] else "Overdue"
+    return "Partially settled" if d[settlement+"_total"] else "Open"
+
+def due_loans(c,u):
+    return [(name,i) for name,d in debts(c,u).items() for i in d["due_items"] if i["due"]<=today()]
+
+def outstanding(c,u,person,kind):
+    direction="receivable" if kind in {"collect","lend"} else "payable"
+    row=debt_for(c,u,person)
+    return max(0,row[direction] if row else 0)
+
+def _telegram_binding(c,u,tid,message_date):
+    rows=c.select("users",[("id","eq",u),("telegram_id","eq",tid)],limit=1)
+    if not rows or message_date<rows[0].get("telegram_linked_at",0):return None
+    return rows[0]
+
+def stage_loan(c,u,tid,message_date,ref,p):
+    t=int(time.time())
+    if message_date<t-LOAN_TTL or message_date>t+60:return {"status":"stale"}
+    # Preserve the original command day even if a retry crosses Dhaka midnight.
+    values=entry_values(c,u,{**p,"day":datetime.fromtimestamp(message_date,TZ).date().isoformat()})
+    if not values["loan_due"]:require_loan_schema(c,u)
+    if values["kind"] not in LOAN_KINDS:raise Invalid("Invalid loan command.")
+    for _ in range(3):
+        code=secrets.token_hex(4).upper()
+        if isinstance(c,_store.SupabaseStore):
+            try:return c.rpc("stage_loan",{"p_user":u,"p_telegram":tid,"p_message_date":message_date,
+                "p_ref":ref,"p_code":code,"p_kind":values["kind"],"p_amount":values["amount"],
+                "p_wallet":values["wallet_id"],"p_person":values["person"],"p_day":values["day"],
+                "p_due":values["loan_due"],"p_now":t})
+            except Conflict:continue
+        binding=_telegram_binding(c,u,tid,message_date)
+        if not binding:return {"status":"unlinked"}
+        existing=c.select("telegram_loan_drafts",[("user_id","eq",u),("ref","eq",ref)],limit=1)
+        if existing:
+            d=existing[0]
+            if d["status"]=="pending" and d["expires"]<=t:
+                c.update("telegram_loan_drafts",[("user_id","eq",u),("id","eq",d["id"])],{"status":"expired"});d["status"]="expired"
+            return {"status":d["status"],"draft":d}
+        if values["kind"] in {"collect","repay"}:
+            available=outstanding(c,u,values["person"],values["kind"])
+            if values["amount"]>available:return {"status":"overpayment","outstanding":available}
+        c.conn.execute("DELETE FROM telegram_loan_drafts WHERE user_id=? AND created<?",(u,t-30*86400))
+        try:
+            d=c.insert("telegram_loan_drafts",{"user_id":u,"ref":ref,"code":code,"telegram_id":tid,
+                "linked_at":binding.get("telegram_linked_at",0),"kind":values["kind"],"amount":values["amount"],
+                "wallet_id":values["wallet_id"],"person":values["person"],"day":values["day"],"loan_due":values["loan_due"],
+                "created":t,"expires":t+LOAN_TTL,"status":"pending"})
+            return {"status":"pending","draft":d}
+        except Conflict:continue
+    raise Invalid("Unable to create confirmation. Send the loan command again.")
+
+def _loan_draft(c,u,tid,message_date,code):
+    binding=_telegram_binding(c,u,tid,message_date)
+    if not binding:return None
+    rows=c.select("telegram_loan_drafts",[("user_id","eq",u),("code","eq",code),("telegram_id","eq",tid),
+        ("linked_at","eq",binding.get("telegram_linked_at",0))],limit=1)
+    return rows[0] if rows else None
+
+def confirm_loan(c,u,tid,message_date,code):
+    t=int(time.time())
+    if message_date<t-LOAN_TTL or message_date>t+60:return {"status":"stale"}
+    if isinstance(c,_store.SupabaseStore):
+        require_loan_schema(c,u)
+        return c.rpc("confirm_loan",{"p_user":u,"p_telegram":tid,"p_message_date":message_date,"p_code":code,
+                                    "p_now":t,"p_created":now().isoformat()})
+    d=_loan_draft(c,u,tid,message_date,code)
+    if not d:return {"status":"invalid"}
+    if d["status"]!="pending":return {"status":d["status"]}
+    if d["expires"]<=t:
+        c.update("telegram_loan_drafts",[("id","eq",d["id"]),("user_id","eq",u)],{"status":"expired"})
+        return {"status":"expired"}
+    if d["kind"] in {"collect","repay"}:
+        available=outstanding(c,u,d["person"],d["kind"])
+        if d["amount"]>available:
+            c.update("telegram_loan_drafts",[("id","eq",d["id"]),("user_id","eq",u)],{"status":"cancelled"})
+            return {"status":"overpayment","outstanding":available}
+    p={"kind":d["kind"],"amount":str(Decimal(d["amount"])/100),"wallet_id":d["wallet_id"],"category":"Loans",
+       "person":d["person"],"note":d["kind"].title()+" · "+d["person"],"day":d["day"],"loan_due":d["loan_due"]}
+    eid,fresh=add_entry(c,u,p,"telegram",d["ref"])
+    c.update("telegram_loan_drafts",[("id","eq",d["id"]),("user_id","eq",u)],{"status":"confirmed","entry_id":eid})
+    return {"status":"saved" if fresh else "confirmed","draft":d}
+
+def cancel_loan(c,u,tid,message_date,code):
+    t=int(time.time())
+    if message_date<t-LOAN_TTL or message_date>t+60:return {"status":"stale"}
+    if isinstance(c,_store.SupabaseStore):
+        require_loan_schema(c,u)
+        return c.rpc("cancel_loan",{"p_user":u,"p_telegram":tid,"p_message_date":message_date,"p_code":code,"p_now":t})
+    d=_loan_draft(c,u,tid,message_date,code)
+    if not d:return {"status":"invalid"}
+    if d["status"]!="pending":return {"status":d["status"]}
+    status="expired" if d["expires"]<=t else "cancelled"
+    c.update("telegram_loan_drafts",[("id","eq",d["id"]),("user_id","eq",u)],{"status":status})
+    return {"status":status}
+
+def loan_reminders(c,u,tid,enabled=None):
+    filters=[("id","eq",u),("telegram_id","eq",tid)]
+    if enabled is not None:
+        require_loan_schema(c,u)
+        c.update("users",filters,{"loan_reminders":int(enabled)})
+    rows=c.select("users",filters,limit=1)
+    return bool(rows and rows[0].get("loan_reminders",0))
 
 def budgets(c, u, month=None):
     st, en = month_range(month); m = summary(c, u, st, en); d = summary(c, u, today(), today())
@@ -432,8 +594,10 @@ def undo_telegram(c,u,ref):
     if isinstance(c,_store.SupabaseStore):return c.rpc("undo_telegram",{"p_user":u,"p_ref":ref,"p_created":now().isoformat()})
     if notified(c,u,ref):return "already"
     row=last_telegram_entry(c,u)
+    mark_notified(c,u,ref)
     if not row:return "none"
-    delete_entry(c,u,row["id"]);mark_notified(c,u,ref)
+    if row["kind"] in {"lend","borrow"} and row["amount"]>outstanding(c,u,row["person"],row["kind"]):return "blocked"
+    delete_entry(c,u,row["id"])
     return "done"
 
 def notified(c, u, key):

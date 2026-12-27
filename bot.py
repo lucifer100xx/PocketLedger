@@ -2,9 +2,11 @@
 import json, os, re, urllib.request, urllib.error, time
 from decimal import Decimal
 import ledger as L
+import loans_bot as LB
 ALIASES={"food":"Food","lunch":"Food","dinner":"Food","breakfast":"Food","khawa":"Food","khabar":"Food","খাবার":"Food","খাওয়া":"Food","riksha":"Transport","rickshaw":"Transport","bus":"Transport","uber":"Transport","transport":"Transport","রিকশা":"Transport","ভাড়া":"Transport","study":"Education","education":"Education","book":"Education","university":"Education","shopping":"Shopping","bill":"Bills","internet":"Bills","subscription":"Subscriptions","medicine":"Health","health":"Health","rent":"Housing","salary":"Salary","freelance":"Freelance","business":"Business","baba":"Family","ma":"Family","maa":"Family","mother":"Family","father":"Family","বাবা":"Family","মা":"Family","gift":"Gift"}
 def parse(c,u,text):
     text=text.translate(L.DIGITS).strip().replace("−","-")
+    if LB.is_loan(text):return LB.parse(c,u,text)
     ws=L.wallets(c,u); byname={w["name"].casefold():w["id"] for w in ws}
     default=L.profile(c,u)["default_wallet"]
     names=sorted(byname,key=len,reverse=True)
@@ -14,7 +16,7 @@ def parse(c,u,text):
         if not src or not dst:raise L.Invalid("Use transfer 500 cash to nagad, with your account names.")
         return {"kind":"transfer","amount":a,"wallet_id":src,"to_wallet":dst,"category":"Transfer","note":"Own wallet transfer"}
     m=re.fullmatch(r"([+-])\s*([\d,.]+)(?:\s+(.*))?",text)
-    if not m:raise L.Invalid("Examples: +500 from baba | -100 food bkash | transfer 500 cash to nagad")
+    if not m:raise L.Invalid("Examples: +500 from baba | -100 food bkash | transfer 500 cash to nagad\n"+LB.EXAMPLES)
     sign,a,desc=m.groups();desc=(desc or "").strip();w=default
     for name in names:
         if desc.casefold().endswith(" "+name):
@@ -34,7 +36,8 @@ def handle(update):
     tid=sender["id"];text=msg.get("text");message_date=msg.get("date")
     if type(message_date) is not int:return None
     if not isinstance(text,str) or len(text)>1000:return None
-    text=text.strip();bits=text.split(maxsplit=1);cmd=bits[0].split("@")[0].lower() if bits else ""
+    text=text.strip().translate(L.DIGITS);bits=text.split(maxsplit=1);cmd=bits[0].split("@")[0].lower() if bits else ""
+    arg=bits[1] if len(bits)>1 else ""
     with L.connect(True) as c:
         if cmd in {"/start","/link"} and len(bits)==2:
             if not L.rate(c,"tg-link:"+str(tid),10,600):return tid,"Too many link attempts. Try again later."
@@ -47,18 +50,24 @@ def handle(update):
         if not u:return tid,"Welcome to PocketLedger!\n1. Open "+site+" and create your own account or sign in.\n2. Open Telegram bot → Generate secure link → Open Telegram.\n3. Confirm the code here on your signed-in website.\nOne bot, your own private ledger. No bank/MFS login needed."
         if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Please wait a minute."
         try:
-            if cmd in {"/start","/help"}:return tid,"+500 from baba | -100 food bkash | transfer 500 cash to nagad\n/balance /today /month /undo /wallets /due\nOnly your linked account is accessible."
+            if cmd in {"/start","/help"}:return tid,LB.HELP,u
             if cmd in {"/balance","/wallets"}:
                 ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"]),u
             if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:]),u
-            if cmd=="/due":
-                rr=L.due_recurring(c,u)
-                return tid,"\n".join(f"{r['name']}: {L.money(r['amount'])} · {r['due']}" for r in rr) or "No due recurring items.",u
+            reply=LB.command(c,u,tid,message_date,update["update_id"],cmd,arg)
+            if reply is not None:return tid,reply,u
             if cmd=="/undo":
                 ref=f"undo:{update['update_id']}"
                 result=L.undo_telegram(c,u,ref)
-                return tid,{"already":"Already handled.","none":"No Telegram entry to undo.","done":"Last Telegram entry undone."}[result],u
-            p=parse(c,u,text);e,fresh=L.add_entry(c,u,p,"telegram",f"tg:{update['update_id']}")
+                return tid,{"already":"Already handled.","none":"No Telegram entry to undo.","done":"Last Telegram entry undone.",
+                    "blocked":"Cannot undo this principal while a related settlement depends on it. Review settlements on the website first.",
+                    "busy":"Your ledger is busy. Try /undo again."}[result],u
+            if cmd in {"/lend","/collect","/borrow","/repay"}:text=cmd+" "+arg
+            p=parse(c,u,text)
+            if p["kind"] in L.LOAN_KINDS:
+                result=L.stage_loan(c,u,tid,message_date,f"tgloan:{update['update_id']}",p)
+                return tid,LB.result_text(c,u,result),u
+            e,fresh=L.add_entry(c,u,p,"telegram",f"tg:{update['update_id']}")
             if not fresh:return tid,"Already recorded.",u
             ws=L.wallets(c,u);w=next(w for w in ws if w["id"]==p["wallet_id"]);reply=f"Saved {p['kind']}: {L.money(L.amount(p['amount']))} · {p['category']}\n{w['name']}: {L.money(w['balance'])}\nTotal: {L.money(sum(w['balance'] for w in ws))}"
             if p["kind"]=="expense":
@@ -86,7 +95,13 @@ def daily(token):
             if L.notified(c,u,key):continue
             msg=report(c,u,"today")
             dues=L.due_recurring(c,u)
-            if dues:msg+="\nDue: "+", ".join(r["name"] for r in dues)
+            if dues:msg+="\nDue: "+", ".join(r["name"] for r in dues[:8])
+            if L.loan_reminders(c,u,tid):
+                loans=L.due_loans(c,u)
+                if loans:
+                    msg+="\nLoan reminders (your private ledger):\n"+"\n".join(
+                        f"{name}: {L.money(i['remaining'])} {i['direction']} · {i['due']}" for name,i in loans[:8])
+                    msg+="\nUse /due for the complete list."
         if not deliverable((tid,msg,u)):continue
         api(token,"sendMessage",{"chat_id":tid,"text":msg})
         with L.connect(True) as c:L.mark_notified(c,u,key)

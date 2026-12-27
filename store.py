@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 TABLES = {"users", "sessions", "links", "wallets", "entries", "budgets",
-          "goals", "recurring", "bot_state", "notifications", "audit", "rate_limits"}
+          "goals", "recurring", "bot_state", "notifications", "audit", "rate_limits", "telegram_loan_drafts"}
 
 
 class Conflict(Exception):
@@ -139,6 +139,18 @@ CREATE TABLE IF NOT EXISTS recurring(id INTEGER PRIMARY KEY,user_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS bot_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notifications(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,key TEXT NOT NULL,PRIMARY KEY(user_id,key));
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,action TEXT NOT NULL,entry_id INTEGER,created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS telegram_loan_drafts(
+ id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ ref TEXT NOT NULL, code TEXT NOT NULL, telegram_id INTEGER NOT NULL, linked_at INTEGER NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('lend','collect','borrow','repay')),
+ amount INTEGER NOT NULL CHECK(amount>0),wallet_id INTEGER NOT NULL,
+ person TEXT NOT NULL,day TEXT NOT NULL,loan_due TEXT,
+ created INTEGER NOT NULL,expires INTEGER NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','cancelled','expired')),
+ entry_id INTEGER,UNIQUE(user_id,ref),UNIQUE(user_id,code),
+ FOREIGN KEY(user_id,wallet_id) REFERENCES wallets(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS telegram_loan_drafts_user_created ON telegram_loan_drafts(user_id,created);
 """
 
 
@@ -168,7 +180,7 @@ class SupabaseStore:
         return params
 
     def _request(self, method, table, params=None, body=None, prefer=None, rpc=False, count=False):
-        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session"}
+        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan"}
         if rpc and table not in rpcs: raise StoreError("Unknown RPC.")
         url = f"{self.base}/rpc/pocketledger_{table}" if rpc else f"{self.base}/{self._physical(table)}"
         if params:
@@ -298,9 +310,17 @@ def init(sqlite_path):
         try:
             for table, col, definition in (
                 ("users","recovery_hash","TEXT"), ("users","telegram_linked_at","INTEGER NOT NULL DEFAULT 0"),
-                ("links","claimed_telegram_id","INTEGER"),("links","confirmation_hash","TEXT")):
+                ("links","claimed_telegram_id","INTEGER"),("links","confirmation_hash","TEXT"),
+                ("entries","loan_due","TEXT"),("users","loan_reminders","INTEGER NOT NULL DEFAULT 0")):
                 have = {r[1] for r in store.conn.execute("PRAGMA table_info("+table+")")}
                 if col not in have: store.conn.execute("ALTER TABLE "+table+" ADD COLUMN "+col+" "+definition)
+            store.conn.execute("""CREATE TRIGGER IF NOT EXISTS cancel_unlinked_loan_drafts
+                AFTER UPDATE OF telegram_id,telegram_linked_at ON users
+                WHEN OLD.telegram_id IS NOT NEW.telegram_id OR OLD.telegram_linked_at<>NEW.telegram_linked_at
+                BEGIN
+                  UPDATE telegram_loan_drafts SET status='cancelled' WHERE user_id=NEW.id AND status='pending';
+                  UPDATE users SET loan_reminders=0 WHERE id=NEW.id;
+                END""")
             # Only incomplete duplicate link tokens need cleanup; never delete user entries.
             store.conn.execute("DELETE FROM links WHERE rowid NOT IN (SELECT max(rowid) FROM links GROUP BY user_id)")
             store.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS link_one_per_user ON links(user_id)")

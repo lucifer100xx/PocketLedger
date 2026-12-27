@@ -102,7 +102,7 @@ class GuidedTests(unittest.TestCase):
     def test_rpc_dispatch_and_old_schema(self):
         c=object.__new__(store.SupabaseStore)
         t=int(time.time())
-        with patch.object(G,"ready",return_value=True),patch.object(c,"rpc",return_value={"status":"ok"}) as rpc:
+        with patch.object(G,"ready",return_value=True),patch.object(G,"current",return_value=None),patch.object(c,"rpc",return_value={"status":"ok"}) as rpc:
             G.put(c,self.a,101,t,123,None,"amount",{"kind":"income"})
             self.assertEqual(rpc.call_args.args[0],"ui_put")
             G.confirm(c,self.a,101,t,124,"AABBCCDDEEFF",1)

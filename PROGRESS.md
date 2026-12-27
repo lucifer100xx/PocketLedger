@@ -27,3 +27,8 @@ Owner setup link rotated after live E2E test; test account deleted.
 - Private inline dashboard, durable tenant-scoped wizard state and version-bound callback buttons. Income, expense, own-wallet transfers and all four loan types have guided amount/category/person/wallet/note/due forms as applicable. Confirmation writes once to shared ledger; repeated/stale buttons, cross-account wallets and unlink are guarded. Loan settlement rechecks outstanding, rejects and consumes an over-limit preview.
 - Smart explicit Bangla/Banglish/English keyword inputs, category clarification on ambiguity, short loan aliases, legacy command compatibility; account/loan/budget/goal/recurring status, history search, today/7-day/month reports and authenticated website settings link.
 - Additive migration 004, atomic Supabase confirmation RPC, callback-aware webhook setup. No production DB/deploy/bot messages. Native receipt uploads, advanced Telegram management, private CSV attachment export and automatic scheduled reminders remain later phases.
+
+## V3 Phase 2 — transaction management milestone
+- Private Telegram history and search details, confirmed field edits, deletion and latest-entry undo. Version/snapshot validation guards stale web edits, retries, foreign entries, and loan settlement dependencies.
+- Confirmed month/all CSV export to a linked private chat only, in-memory bounded export with formula-safe text and duplicate claim protection; old explicit command behavior retained.
+- Additive migration 005 and isolated management tests (SQLite, mocked Telegram webhook and PGlite); no production deployment, data reset, real bot messages or signup change. Advanced guided wallet/budget/goal/recurring writes, receipt media and schedules remain pending.

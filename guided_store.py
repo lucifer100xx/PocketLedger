@@ -55,16 +55,21 @@ def put(c,u,tid,date,update,old,stage,data):
 def confirm(c,u,tid,date,update,token,version):
     if not ready(c,u):raise L.Invalid("Guided menu needs the new PocketLedger V3 database migration.")
     ref=f"ui:{update}";t=int(time.time())
-    if isinstance(c,S.SupabaseStore):
-        return c.rpc("ui_commit",{"p_user":u,"p_telegram":tid,"p_message_date":date,"p_ref":ref,
-             "p_token":token,"p_version":version,"p_now":t,"p_created":L.now().isoformat()})
     r=current(c,u,tid,date,True)
+    if isinstance(c,S.SupabaseStore):
+        import guided_management as M
+        managed=bool(r and r["token"]==token and r["data"].get("operation") in M.OPERATIONS)
+        if managed:M.require_ready(c,u)
+        return c.rpc("ui_manage" if managed else "ui_commit",{"p_user":u,"p_telegram":tid,"p_message_date":date,"p_ref":ref,
+             "p_token":token,"p_version":version,"p_now":t,"p_created":L.now().isoformat()})
     if L.notified(c,u,ref):return {"status":"already"}
     if not r or r["token"]!=token:return {"status":"stale"}
     if r["stage"]=="done":return {"status":"already"}
     if r["version"]!=version or r["stage"]!="confirm":return {"status":"stale"}
     d=r["data"]
-    if d.get("operation")!="entry":return {"status":"invalid"}
+    if d.get("operation")!="entry":
+        import guided_management as M
+        return M.commit_local(c,u,r,ref)
     e=d["entry"]
     if e["kind"] in {"collect","repay"}:
         balance=L.outstanding(c,u,e["person"],e["kind"])

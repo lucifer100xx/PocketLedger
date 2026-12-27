@@ -174,4 +174,31 @@ class PublicPairingTests(unittest.TestCase):
         state=self.req(a,'/api/state')[1];self.assertEqual(state['summary']['expenses'],2500)
         self.assertEqual(len(state['entries']),1);self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
 
+    def test_management_webhook_csv_and_edit_web_sync(self):
+        self.owner();a,b=self.client(),self.client();self.register(a,'manage-a');self.register(b,'manage-b')
+        self.pair(a,101,1);self.pair(b,202,2)
+        headers={'X-Telegram-Bot-Api-Secret-Token':'fixture-secret'}
+        with patch.dict('os.environ',{'TELEGRAM_BOT_TOKEN':'test-token-only','TELEGRAM_WEBHOOK_SECRET':'fixture-secret'}),patch('bot.api',return_value=True) as send,patch('bot.api_document',return_value=True) as document:
+            def webhook(n,tid,text,callback=False):
+                event=self.upd(n,tid,text)
+                if callback:
+                    m=event['message'];event={'update_id':n,'callback_query':{'id':'fixture'+str(n),'from':m['from'],'data':text,'message':{'chat':m['chat'],'date':m['date']}}}
+                self.assertEqual(self.req(a,'/api/telegram/webhook',event,False,headers)[0],200)
+                return send.call_args.args[2]
+            self.assertIn('Saved',webhook(100,101,'+100 salary')['text'])
+            entry=self.req(a,'/api/state')[1]['entries'][0]
+            self.assertIn('Edit Amount',webhook(101,101,f"m:edit:{entry['id']}:amount",True)['text'])
+            r=webhook(102,101,'150')
+            code=next(x['callback_data'] for row in r['reply_markup']['inline_keyboard'] for x in row if x['text']=='✓ Confirm')
+            self.assertIn('no longer active',webhook(103,202,code,True)['text'])
+            self.assertIn('Entry updated',webhook(104,101,code,True)['text'])
+            self.assertEqual(sum(w['balance'] for w in self.req(a,'/api/state')[1]['wallets']),15000)
+            r=webhook(105,101,'m:csv:month',True)
+            code=next(x['callback_data'] for row in r['reply_markup']['inline_keyboard'] for x in row if x['text']=='✓ Confirm export')
+            webhook(106,101,code,True);webhook(106,101,code,True)
+            self.assertEqual(document.call_count,1)
+            self.assertEqual(document.call_args.args[1],101)
+            self.assertIn(b'150.00',document.call_args.args[2]['data'])
+            self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
+
 if __name__=='__main__':unittest.main()

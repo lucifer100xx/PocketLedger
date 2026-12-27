@@ -53,8 +53,8 @@ def callback_handle(update):
         if not u:return tid,"Open your own PocketLedger website and securely link Telegram before using buttons."
         if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Please wait a minute.",u
         try:
-            text,keyboard=GB.callback(c,u,tid,date,update["update_id"],data)
-            return tid,text,u,keyboard
+            result=GB.callback(c,u,tid,date,update["update_id"],data)
+            return (tid,result[0],u,*result[1:])
         except (L.Invalid,ValueError) as e:
             text=str(e) if isinstance(e,L.Invalid) else "Invalid or stale button. Open the menu."
             return tid,text,u,GB.section()
@@ -124,13 +124,29 @@ def api(token,method,payload):
     with urllib.request.urlopen(req,timeout=40) as r:result=json.load(r)
     if not result.get("ok"):raise RuntimeError("Telegram API error")
     return result["result"]
+def api_document(token,chat_id,document):
+    """Send bytes directly to the linked private Telegram chat, never a public URL."""
+    import secrets
+    filename=document.get("filename");data=document.get("data")
+    if not isinstance(filename,str) or not re.fullmatch(r"pocketledger-(month|all)\.csv",filename) or not isinstance(data,bytes) or len(data)>2_000_000:
+        raise RuntimeError("Invalid private export")
+    boundary="PocketLedger-"+secrets.token_hex(16)
+    body=(f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{int(chat_id)}\r\n'
+          f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{filename}"\r\nContent-Type: text/csv\r\n\r\n').encode()+data+f"\r\n--{boundary}--\r\n".encode()
+    req=urllib.request.Request("https://api.telegram.org/bot"+token+"/sendDocument",data=body,headers={"Content-Type":"multipart/form-data; boundary="+boundary})
+    with urllib.request.urlopen(req,timeout=40) as r:result=json.load(r)
+    if not result.get("ok"):raise RuntimeError("Telegram export delivery failed")
+    return result["result"]
+
 def send_result(token,update,result):
     if not deliverable(result,message_date(update)):return False
     if update.get("callback_query"):
         try:api(token,"answerCallbackQuery",{"callback_query_id":update["callback_query"]["id"]})
         except Exception:pass  # An expired callback acknowledgement must not hide a saved ledger response.
+    if update.get("callback_query") and not deliverable(result,message_date(update)):return False
     payload={"chat_id":result[0],"text":result[1]}
     if len(result)>3 and result[3]:payload["reply_markup"]=result[3]
+    if len(result)>4 and result[4]:api_document(token,result[0],result[4])
     api(token,"sendMessage",payload)
     return True
 

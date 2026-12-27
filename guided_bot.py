@@ -5,6 +5,7 @@ from datetime import timedelta
 import ledger as L
 import loans_bot as LB
 import guided_store as G
+import guided_management as M
 
 KINDS=("income","expense","transfer","lend","collect","borrow","repay")
 CATEGORIES={"income":["Salary","Freelance","Family","Business","Gift","Other"],
@@ -48,7 +49,9 @@ def next_stage(c,u,d):
 
 def form(c,u,r):
     if not r or r["stage"] in {"done","cancelled"}:return menu()
-    d=r["data"];k=d.get("kind");stage=r["stage"];prefix=LABEL.get(k,"Entry")+" · "+stage.title()+"\n"
+    d=r["data"];
+    if d.get("operation") in M.OPERATIONS:return management_form(c,u,r)
+    k=d.get("kind");stage=r["stage"];prefix=LABEL.get(k,"Entry")+" · "+stage.title()+"\n"
     b=lambda label,action,value=None:fb(r,label,action,value)
     rows=[]
     if stage=="amount":msg="Enter BDT amount (e.g. 120.50 or ১২০.৫০)."
@@ -92,12 +95,91 @@ def wallet_from_text(c,u,text):
     rows=[w for w in c.select("wallets",[("user_id","eq",u)]) if L.person_key(w["name"])==L.person_key(text)]
     if len(rows)!=1:raise L.Invalid("Choose one wallet by its exact name or button.")
     return rows[0]["id"]
+def entry_summary(c,u,e):
+    wallets={w["id"]:w["name"] for w in c.select("wallets",[("user_id","eq",u)])}
+    return (f"#{e['id']} · {e['kind'].title()} {L.money(e['amount'])}\nDate: {e['day']}\nWallet: {wallets.get(e['wallet_id'],'Unavailable')}"+
+        (f" → {wallets.get(e['to_wallet'],'Unavailable')}" if e.get("to_wallet") else "")+
+        f"\nCategory: {e['category']}"+(f"\nPerson: {e['person']}" if e.get("person") else "")+
+        (f"\nDue: {e['loan_due']}" if e.get("loan_due") else "")+(f"\nNote: {e['note']}" if e.get("note") else ""))
+
+EDIT_FIELDS={"amount":"Amount","category":"Category","note":"Note","person":"Person/source","wallet_id":"Wallet","to_wallet":"Destination","day":"Transaction date","loan_due":"Loan due date"}
+def management_form(c,u,r):
+    d=r["data"];op=d["operation"];cancel=fb(r,"✕ Cancel","cancel")
+    if op=="csv_export":
+        return ("Export "+d["period"]+" ledger CSV?\nThis financial file will remain in your private Telegram chat; Telegram bot chats are not end-to-end encrypted. Confirm only if you want the attachment.",
+                markup([[fb(r,"✓ Confirm export","confirm"),cancel]]))
+    target=d["target"]
+    if r["stage"]=="edit_value":
+        field=d["field"];msg=f"Edit {EDIT_FIELDS[field]} for #{target['id']}.";rows=[]
+        if field in {"wallet_id","to_wallet"}:
+            msg+=" Choose a wallet or type its exact name."
+            ws=c.select("wallets",[("user_id","eq",u)],order=[("id",False)])
+            rows=chunks([fb(r,w["name"],"editwallet",w["id"]) for w in ws[:20]])
+        elif field in {"day","loan_due"}:
+            msg+=" Enter YYYY-MM-DD."
+            if field=="loan_due":rows=[[fb(r,"Clear due date","skip")]]
+        elif field=="note":msg+=" Type the new note or clear it.";rows=[[fb(r,"Clear note","skip")]]
+        elif field=="person":msg+=" Type the person/source or clear it if not a loan.";rows=[[fb(r,"Clear person/source","skip")]] if target["kind"] not in L.LOAN_KINDS else []
+        else:msg+=" Type the new value."
+        return msg,markup(rows+[[cancel]])
+    if op=="entry_edit":msg="Confirm edit (old → new):\n"+entry_summary(c,u,target)+"\n\nNew:\n"+entry_summary(c,u,{**target,**d["entry"]})
+    elif op=="entry_undo":msg="Undo last Telegram entry?\n"+entry_summary(c,u,target)
+    else:msg="Delete this entry from your ledger?\n"+entry_summary(c,u,target)
+    return msg+"\nNo changes until confirmed.",markup([[fb(r,"✓ Confirm","confirm"),cancel]])
+
+def management_advance(c,u,tid,date,update,r,action,value):
+    d=r["data"].copy();op=d["operation"];target=d.get("target")
+    if action=="confirm":
+        # Generate CSV before consuming the confirmation, but only deliver after the
+        # atomic claim succeeds. This preserves retry safety on generation errors.
+        doc=M.csv_document(c,u,d["period"]) if op=="csv_export" else None
+        result=G.confirm(c,u,tid,date,update,r["token"],r["version"]);status=result["status"]
+        if status=="saved":
+            if op=="csv_export":return "Your private CSV export is ready.",section(),doc
+            return {"entry_edit":"Entry updated.","entry_delete":"Entry deleted.","entry_undo":"Last Telegram entry undone."}[op]+" Your web ledger is updated.",section([[button("History","m:history")]])
+        return {"already":"Already handled. No duplicate.","changed":"Entry changed since preview. Open history and review it again.",
+                "loan_blocked":"Cannot change this loan because it would leave excess settlement. Review related loans first.",
+                "busy":"Ledger is busy. Open the menu and try again."}.get(status,"Expired or invalid confirmation. No change recorded."),section()
+    if r["stage"]!="edit_value" or op!="entry_edit":raise L.Invalid("Use the current confirmation buttons.")
+    field=d["field"];p={**target,"amount":amount_text(target["amount"])}
+    if field in {"wallet_id","to_wallet"}:
+        p[field]=L.require_wallet(c,u,value) if action=="editwallet" else wallet_from_text(c,u,value) if action=="text" else None
+    elif action=="skip" and field in {"note","person","loan_due"}:p[field]=None if field=="loan_due" else ""
+    elif action=="text":
+        if field=="amount":p[field]=amount_text(L.amount(value))
+        elif field=="category":p[field]=L.category(value)
+        elif field=="note":p[field]=L.clean(value,300)
+        elif field=="person":p[field]=L.clean(value,100)
+        elif field in {"day","loan_due"}:
+            value=str(value).translate(L.DIGITS)
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",value):raise L.Invalid("Use YYYY-MM-DD.")
+            p[field]=L.valid_date(value)
+        else:raise L.Invalid("Invalid edit field.")
+    else:raise L.Invalid("Use current form buttons.")
+    d["entry"]=L.entry_values(c,u,p)
+    if not M.safe_loan_change(c,u,target,d["entry"]):raise L.Invalid("This edit would leave excess loan settlement.")
+    return put(c,u,tid,date,update,r,"confirm",d)
+
+def details(c,u,e):
+    eid=e["id"];rows=[[button("Edit amount",f"m:edit:{eid}:amount"),button("Edit note",f"m:edit:{eid}:note")],
+        [button("Edit wallet",f"m:edit:{eid}:wallet_id"),button("Edit category",f"m:edit:{eid}:category")],
+        [button("Edit person",f"m:edit:{eid}:person"),button("Edit date",f"m:edit:{eid}:day")]]
+    if e["kind"]=="transfer":rows.append([button("Edit destination",f"m:edit:{eid}:to_wallet")])
+    if e["kind"] in {"lend","borrow"}:rows.append([button("Edit due date",f"m:edit:{eid}:loan_due")])
+    rows.append([button("Delete entry",f"m:delete:{eid}"),button("History","m:history")])
+    return entry_summary(c,u,e),section(rows)
+
+def history_result(es,label="Recent entries"):
+    rows=chunks([button(f"#{e['id']} · {e['kind'].title()}",f"m:entry:{e['id']}") for e in es[:10]])
+    rows += [[button("Search","m:search"),button("Undo last Telegram","m:undo")],[button("Export CSV","m:export")]]
+    return history_text(es,label),section(rows)
 def advance(c,u,tid,date,update,r,action,value=None):
     if L.notified(c,u,f"ui:{update}"):return form(c,u,G.current(c,u,tid,date,True))
     stage=r["stage"];d=r["data"].copy();k=d.get("kind")
     if action=="cancel":
         result=G.put(c,u,tid,date,update,r,"cancelled",{})
         return ("Cancelled. No balance changed.",section()) if result["status"]=="ok" else form(c,u,result.get("row"))
+    if d.get("operation") in M.OPERATIONS:return management_advance(c,u,tid,date,update,r,action,value)
     if action=="confirm":
         result=G.confirm(c,u,tid,date,update,r["token"],r["version"])
         if result["status"]=="saved":return f"Saved {LABEL[k]}: {L.money(d['entry']['amount'])}. Your web ledger is updated.",section([[button("Wallets","m:wallets"),button("History","m:history")]])
@@ -109,7 +191,7 @@ def advance(c,u,tid,date,update,r,action,value=None):
         term=L.clean(str(value),100,True).lower()
         es=[e for e in L.list_entries(c,u) if term in " ".join([e["note"],e["person"],e["category"],e["wallet"],e["kind"]]).lower()]
         G.put(c,u,tid,date,update,r,"done",{})
-        return history_text(es,"Search results"),section([[button("Search again","m:search")]])
+        return history_result(es,"Search results")
     if stage=="amount" and action=="text":d["amount"]=amount_text(L.amount(value))
     elif stage=="category":
         if action=="category":
@@ -160,9 +242,24 @@ def menu_action(c,u,tid,date,update,name):
     if name=="wallets":
         ws=L.wallets(c,u);body="Wallet balances\n"+"\n".join(f"{w['name']}: {L.money(w['balance'])}" for w in ws[:30])+f"\nTotal: {L.money(sum(w['balance'] for w in ws))}"
         return body,section([[button("Transfer","m:transfer")]])
-    if name=="history":return history_text(L.list_entries(c,u)),section([[button("Search","m:search")]])
+    if name=="history":return history_result(L.list_entries(c,u))
+    if name.startswith("entry:"):return details(c,u,M.get_entry(c,u,name.split(":")[1]))
+    if name.startswith("edit:"):
+        M.require_ready(c,u);bits=name.split(":")
+        if len(bits)!=3 or bits[2] not in EDIT_FIELDS:raise L.Invalid("Invalid edit action.")
+        e=M.get_entry(c,u,bits[1]);field=bits[2]
+        if (field=="to_wallet" and e["kind"]!="transfer") or (field=="loan_due" and e["kind"] not in {"lend","borrow"}):raise L.Invalid("Field unavailable.")
+        return put(c,u,tid,date,update,None,"edit_value",{"operation":"entry_edit","target":M.snapshot(e),"field":field})
+    if name.startswith("delete:") or name=="undo":
+        M.require_ready(c,u);e=L.last_telegram_entry(c,u) if name=="undo" else M.get_entry(c,u,name.split(":")[1])
+        if not e:return "No Telegram entry to undo.",section()
+        if not M.safe_loan_change(c,u,e,None):raise L.Invalid("Cannot remove a principal with dependent settlements.")
+        return put(c,u,tid,date,update,None,"confirm",{"operation":"entry_undo" if name=="undo" else "entry_delete","target":M.snapshot(e)})
+    if name=="export":return "Export your own ledger as CSV. Confirm the period.",section([[button("This month","m:csv:month"),button("All records","m:csv:all")]])
+    if name in {"csv:month","csv:all"}:
+        M.require_ready(c,u);return put(c,u,tid,date,update,None,"confirm",{"operation":"csv_export","period":name.split(":")[1]})
     if name=="search":return put(c,u,tid,date,update,None,"search",{})
-    if name=="reports":return "Reports · loans/transfers are not ordinary income or expenses.",section([[button("Today","m:today"),button("7 days","m:week"),button("Month","m:month")]])
+    if name=="reports":return "Reports · loans/transfers are not ordinary income or expenses.",section([[button("Today","m:today"),button("7 days","m:week"),button("Month","m:month")],[button("Export CSV","m:export")]])
     if name in {"today","week","month"}:return report(c,u,name),section([[button("Reports","m:reports")]])
     if name=="due":return LB.due_report(c,u),section()
     if name=="budgets":
@@ -187,6 +284,7 @@ def callback(c,u,tid,date,update,data):
 
 def text_input(c,u,tid,date,update,text,aliases):
     low=text.lower().strip()
+    if low in {"/history","/export","/undo_confirm"}:return menu_action(c,u,tid,date,update,{"/history":"history","/export":"export","/undo_confirm":"undo"}[low])
     if low=="/menu":return menu_action(c,u,tid,date,update,"home")
     if low=="/cancel":
         r=G.current(c,u,tid,date)

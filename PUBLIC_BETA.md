@@ -40,3 +40,6 @@ Optional repeatable local checks: `python -m unittest discover -s tests -v`, `no
 
 ## V3 guided Telegram deployment
 Run additive migration `202612270004_telegram_guided.sql` after existing 003; no account/ledger reset is required. Deploy the newer main, preserve existing database, signup and bot settings, then run the updated `tools/configure_telegram.py --apply` privately. It requests the same existing webhook secret and bot token and includes callback_query alongside message updates, then verifies both endpoint and button support. Test menu, Confirm/Cancel and two independently linked users with synthetic records. Never put credentials in chat or Git.
+
+## V3 Phase 2 management deployment
+After 004, apply additive `202612270005_telegram_management.sql` and deploy newest main. Existing accounts, balances, and Telegram bindings are retained. The management RPC is service-role only. Confirm that a linked user can edit an own entry, cannot edit another user's entry, cannot confirm a stale preview or a loan change that would leave excess settlement, and receives a CSV only from their confirmed private chat. No new Telegram permissions are needed beyond message and callback_query. Keep public signup closed before the existing staging/security gate.

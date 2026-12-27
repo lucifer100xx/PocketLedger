@@ -52,3 +52,7 @@ Owner setup link rotated after live E2E test; test account deleted.
 - Deterministic flexible loan/expense/income/transfer text recognition (Bangla numerals, spelling variants, variable word order, existing account wallet aliases), missing fields guided, explicit preview and confirmation, old syntax preserved. Per-account locale choice via Settings or /language; migration 009 additive. No cloud AI dependency.
 - Existing data and transaction semantics retained; no live sends or deployment.
 - Verified 62 Python regression tests, including actual locale/natural-language webhook to web state, two-user isolation, stale/retry and transfer; PostgreSQL 009 fresh/reapply/role-scope checks passed. Production migrations and deployment remain owner action.
+
+### V3.0.1 — Banglish loan vocabulary hotfix
+- Reproduced rejection of `Loan dilam 2000 rohan ke cash` and `Loan dilam 2000 rohan cash`. Added explicit loan/লোন give/borrow aliases and localized help; bare ambiguous loan requests are not guessed.
+- Both exact commands now open a confirmation preview for the correct person, amount and wallet. Regression suite: 63/63; focused HTTP webhook (mock Telegram delivery) passes in Bengali mode, including cross-account denial, duplicate confirmation and web-ledger sync. No new migration; redeploy main after applying any previously missing migrations. No live data or messages changed.

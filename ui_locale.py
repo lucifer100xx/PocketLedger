@@ -93,3 +93,5 @@ def localize(result,lang):
     if len(parts)>3 and isinstance(parts[3],dict) and 'inline_keyboard' in parts[3]:
         parts[3]={**parts[3],'inline_keyboard':[[{**b,'text':button_text(b.get('text',''),b.get('callback_data',''))} for b in row] for row in parts[3]['inline_keyboard']]}
     return tuple(parts)
+
+EXACT["loan dilam 2000 Rohan ke cash | loan nilam 500 Karim theke bkash"]="উদাহরণ: রোহানকে ২০০০ টাকা ক্যাশ থেকে লোন দিলাম | করিমের কাছ থেকে ৫০০ টাকা বিকাশে লোন নিলাম"

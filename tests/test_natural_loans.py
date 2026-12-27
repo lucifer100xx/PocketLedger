@@ -20,6 +20,30 @@ class NaturalLoansTests(unittest.TestCase):
   self.assertIsNone(NL.parse('dhar dilam 300 Rahim cash',self.wallets));self.assertIsNone(NL.parse('lend 300 to Rahim cash',self.wallets));self.assertIsNone(NL.parse('I like cash',self.wallets))
   for x in ['Rohan ke 500 tk dhar dilam na','dhar dilam Rohan 500 600 cash','dhar dilam Rohan -500 cash','dhar dilam Rohan 500 cash ferot pailam','Rohan ke 500 tk dhar dilam?']:
    with self.assertRaises(L.Invalid):NL.parse(x,self.wallets)
+ def test_loan_dilam_word_order_regression(self):
+  for text,kind,person,amount,wallet in [
+   ('Loan dilam 2000 rohan ke cash','lend','rohan','2000','Cash'),
+   ('Loan dilam 2000 rohan cash','lend','rohan','2000','Cash'),
+   ('Rohan ke 2000 TK loan dilam cash theke','lend','Rohan','2000','Cash'),
+   ('Loan nilam 500 Karim bkash','borrow','Karim','500','bKash'),
+   ('করিমের কাছ থেকে ৫০০ টাকা লোন নিলাম বিকাশে','borrow','করিম','500','bKash'),
+   ('রোহানকে ২০০০ টাকা লোন দিলাম ক্যাশ থেকে','lend','রোহান','2000','Cash'),
+   ('loan er 200 tk ferot pailam Rohan theke cash','collect','Rohan','200','Cash'),
+   ('Rohan ke 200 tk loan ferot dilam cash','repay','Rohan','200','Cash')]:
+   with self.subTest(text=text):
+    k,d=NL.parse(text,self.wallets);self.assertEqual((k,d['person'],d['amount'],d['wallet_id']),(kind,person,amount,next(w['id'] for w in self.wallets if w['name']==wallet)))
+  for text in ['Loan dilam 2000 Rohan cash na','Loan dilam 2000 500 rohan cash','Loan dilam 2000 Rohan cash?','Loan nilam 500 Karim cash ferot dilam']:
+   with self.subTest(text=text),self.assertRaises(L.Invalid):NL.parse(text,self.wallets)
+  self.assertIsNone(NL.parse('loan 2000 rohan cash',self.wallets))
+  r=self.msg('Loan dilam 2000 rohan ke cash');self.assertIn('No balance changed',r[1]);self.assertIn('rohan',r[1]);self.assertIn('2,000.00',r[1]);self.assertIn('Cash',r[1])
+  with L.connect() as c:self.assertEqual(L.debts(c,self.a),{})
+  self.msg('/cancel')
+  r=self.msg('Loan dilam 2000 rohan cash');self.assertIn('No balance changed',r[1]);code=next(b['callback_data'] for row in r[3]['inline_keyboard'] for b in row if b['text']=='✓ Confirm')
+  self.assertNotIn('Saved',self.msg(code,202,True)[1]);self.assertIn('Saved',self.msg(code,101,True,n=9998)[1]);self.msg(code,101,True,n=9998)
+  with L.connect() as c:
+   self.assertEqual(L.debts(c,self.a)['rohan']['receivable'],200000)
+   self.assertEqual(L.debts(c,self.b),{})
+   self.assertEqual(next(w['balance'] for w in L.wallets(c,self.a) if w['name']=='Cash'),-200000)
  def test_natural_confirm_and_isolation(self):
   r=self.msg('Rohan ke 500 TK dhar dilam cash theke');self.assertIn('No balance changed',r[1]);self.assertIn('Rohan',r[1]);code=next(b['callback_data'] for row in r[3]['inline_keyboard'] for b in row if b['text']=='✓ Confirm')
   with L.connect() as c:self.assertEqual(L.debts(c,self.a),{})

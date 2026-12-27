@@ -3,8 +3,8 @@ import re,unicodedata
 import ledger as L
 
 VERBS={
- "lend":[r"(?:dhar|dhor|loan|ধার|ঋণ)\s+(?:diye\s+)?(?:dilam|dilum|dichi|diyesi|diyechi|দিলাম|দিয়েছি|দিয়েছি)",r"(?:dilam|dichi|diyechi)\s+(?:loan|dhar)",r"(?:lent|gave\s+a\s+loan|lend)"],
- "borrow":[r"(?:dhar|dhor|loan|ধার|ঋণ)\s+(?:nilam|nilum|nici|niyechi|নিলাম|নিয়েছি|নিয়েছি)",r"(?:nilam|nici|niyechi)\s+(?:loan|dhar)",r"(?:borrowed|borrow)"],
+ "lend":[r"(?:dhar|dhor|loan|ধার|ঋণ|লোন)\s+(?:diye\s+)?(?:dilam|dilum|dichi|diyesi|diyechi|দিলাম|দিয়েছি|দিয়েছি)",r"(?:dilam|dichi|diyechi)\s+(?:loan|dhar)",r"(?:lent|gave\s+a\s+loan|lend)"],
+ "borrow":[r"(?:dhar|dhor|loan|ধার|ঋণ|লোন)\s+(?:nilam|nilum|nici|niyechi|নিলাম|নিয়েছি|নিয়েছি)",r"(?:nilam|nici|niyechi)\s+(?:loan|dhar)",r"(?:borrowed|borrow)"],
  "collect":[r"(?:loan|dhar)\s+(?:ferot|ferat|back)\s+(?:pailam|pelam|paisi|পেলাম|পেয়েছি)",r"(?:ferot|ferat|ফেরত|ফিরত)\s+(?:pailam|pelam|paisi|পেলাম|পাইলাম|পেয়েছি|পেয়েছি)",r"(?:collected|collect|got\s+back|received\s+back)"],
  "repay":[r"(?:loan|dhar)\s+(?:ferot|ferat|back)\s+(?:dilam|dilum|dichi|diyechi|দিলাম|দিয়েছি)",r"(?:loan|dhar)\s+(?:porishodh|porisodh)\s+(?:korlam|dilam)",r"(?:ferot|ferat|ফেরত|ফিরত)\s+(?:dilam|dilum|dichi|দিলাম|দিয়েছি|দিয়েছি)",r"(?:repaid|repay|paid\s+back)"],
 }
@@ -13,7 +13,7 @@ LEGACY=re.compile(r"^(?:(?:lend|collect|borrow|repay)|(?:dhar dilam|dhar nilam|f
 CURRENCY=re.compile(r"(?<!\S)(?:tk|taka|bdt|টাকা|টাঃ|৳)(?!\S)",re.I)
 AMOUNT=re.compile(r"(?<![\w.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\w.])")
 WALLET_NAMES={"cash":["cash","ক্যাশ","কেশ","হাতে"],"bkash":["bkash","বিকাশ","বিকাশে","বিকাশের"],"nagad":["nagad","নগদ","নগদে"],"rocket":["rocket","রকেট","রকেটে"],"bank":["bank","ব্যাংক","ব্যাঙ্ক"]}
-STOP={"i","ami","আমি","amake","আমাকে","ke","কে","theke","থেকে","to","from","via","wallet","kache","kacher","কাছ","কাছে","কাছের","er","এর","dhar","ধার","ঋণ","loan","money","টাকা","tk","taka","bdt","a","the","of","for","diye","দিয়ে","দিয়ে","দিয়া","te","e","এ","আজ","aj","today"}
+STOP={"i","ami","আমি","amake","আমাকে","ke","কে","theke","থেকে","to","from","via","wallet","kache","kacher","কাছ","কাছে","কাছের","er","এর","dhar","ধার","ঋণ","loan","লোন","money","টাকা","tk","taka","bdt","a","the","of","for","diye","দিয়ে","দিয়ে","দিয়া","te","e","এ","আজ","aj","today"}
 
 def token_pattern(s):return r"(?<!\S)"+re.escape(s)+r"(?!\S)"
 

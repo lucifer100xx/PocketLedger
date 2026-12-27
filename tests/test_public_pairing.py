@@ -260,10 +260,10 @@ class PublicPairingTests(unittest.TestCase):
                 self.assertEqual(self.req(a,'/api/telegram/webhook',event,False,headers)[0],200)
                 return send.call_args.args[2]
             self.assertIn('বাংলা',webhook(501,101,'m:lang:bn',True)['text']);self.assertIn('Choose what to do',webhook(502,202,'/menu')['text'])
-            r=webhook(503,101,'Rohan ke 500 TK dhar dilam cash theke');self.assertIn('এখনও ব্যালেন্স বদলায়নি',r['text']);self.assertEqual(self.req(a,'/api/state')[1]['entries'],[])
+            r=webhook(503,101,'Loan dilam 2000 rohan ke cash');self.assertIn('এখনও ব্যালেন্স বদলায়নি',r['text']);self.assertEqual(self.req(a,'/api/state')[1]['entries'],[])
             code=next(x['callback_data'] for row in r['reply_markup']['inline_keyboard'] for x in row if x['text']=='✓ নিশ্চিত করুন')
             self.assertIn('no longer active',webhook(504,202,code,True)['text']);self.assertIn('সেভ হয়েছে',webhook(505,101,code,True)['text']);webhook(505,101,code,True)
-            self.assertEqual(self.req(a,'/api/state')[1]['debts']['Rohan']['receivable'],50000);self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
+            self.assertEqual(self.req(a,'/api/state')[1]['debts']['rohan']['receivable'],200000);self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
             self.assertIn('মোট পাওনা',webhook(506,101,'/loans')['text']);self.assertIn('English',webhook(507,101,'m:lang:en',True)['text'])
             self.assertIn('Choose what to do',webhook(508,101,'/menu')['text'])
 

@@ -120,6 +120,7 @@ Use Settings → Language / ভাষা (or `/language`) and choose বাং�
 
 Examples (common deterministic language patterns; not an AI model):
 - `Dhar dilam Rohan ke 500 TK cash` or `Rohan ke 500 TK dhar dilam cash theke`
+- `Loan dilam 2000 Rohan ke cash` or `Loan dilam 2000 Rohan cash`; `Loan nilam 500 Karim bkash`
 - `রোহানকে ৫০০ টাকা বিকাশ থেকে ধার দিলাম` / `রোহানের কাছ থেকে ১০০০ টাকা ধার নিলাম`
 - `Rohan theke 200 tk ferot pailam` / `Dhar er TK ferot pailam`
 - `খাবারে ১০০ টাকা খরচ করলাম cash থেকে` / `baba theke 500 tk pailam bkash e`

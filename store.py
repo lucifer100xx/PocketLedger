@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 TABLES = {"users", "sessions", "links", "wallets", "entries", "budgets",
-          "goals", "recurring", "bot_state", "notifications", "audit", "rate_limits", "telegram_loan_drafts"}
+          "goals", "recurring", "bot_state", "notifications", "audit", "rate_limits", "telegram_loan_drafts", "telegram_ui"}
 
 
 class Conflict(Exception):
@@ -151,6 +151,11 @@ CREATE TABLE IF NOT EXISTS telegram_loan_drafts(
  FOREIGN KEY(user_id,wallet_id) REFERENCES wallets(user_id,id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS telegram_loan_drafts_user_created ON telegram_loan_drafts(user_id,created);
+CREATE TABLE IF NOT EXISTS telegram_ui(
+ user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ telegram_id INTEGER NOT NULL,linked_at INTEGER NOT NULL,token TEXT NOT NULL,version INTEGER NOT NULL,
+ stage TEXT NOT NULL,state TEXT NOT NULL,expires INTEGER NOT NULL
+);
 """
 
 
@@ -180,7 +185,7 @@ class SupabaseStore:
         return params
 
     def _request(self, method, table, params=None, body=None, prefer=None, rpc=False, count=False):
-        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan"}
+        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan", "ui_put", "ui_commit"}
         if rpc and table not in rpcs: raise StoreError("Unknown RPC.")
         url = f"{self.base}/rpc/pocketledger_{table}" if rpc else f"{self.base}/{self._physical(table)}"
         if params:
@@ -224,7 +229,7 @@ class SupabaseStore:
         if limit:
             params.append(("limit", str(int(limit))))
             return self._request("GET", table, params)
-        primary = {"sessions": "token", "links": "code", "bot_state": "key", "notifications": "user_id,key", "rate_limits": "key"}.get(table, "id")
+        primary = {"sessions": "token", "links": "code", "bot_state": "key", "notifications": "user_id,key", "rate_limits": "key", "telegram_ui": "user_id"}.get(table, "id")
         ordered = [c for c, _ in order or []]
         sort = ",".join(f"{c}.{'desc' if d else 'asc'}" for c,d in order or [])
         extra = ",".join(c+".asc" for c in primary.split(",") if c not in ordered)
@@ -311,7 +316,7 @@ def init(sqlite_path):
             for table, col, definition in (
                 ("users","recovery_hash","TEXT"), ("users","telegram_linked_at","INTEGER NOT NULL DEFAULT 0"),
                 ("links","claimed_telegram_id","INTEGER"),("links","confirmation_hash","TEXT"),
-                ("entries","loan_due","TEXT"),("users","loan_reminders","INTEGER NOT NULL DEFAULT 0")):
+                ("entries","loan_due","TEXT"),("users","loan_reminders","INTEGER NOT NULL DEFAULT 0"),("users","telegram_ui_version","INTEGER NOT NULL DEFAULT 1")):
                 have = {r[1] for r in store.conn.execute("PRAGMA table_info("+table+")")}
                 if col not in have: store.conn.execute("ALTER TABLE "+table+" ADD COLUMN "+col+" "+definition)
             store.conn.execute("""CREATE TRIGGER IF NOT EXISTS cancel_unlinked_loan_drafts
@@ -321,6 +326,10 @@ def init(sqlite_path):
                   UPDATE telegram_loan_drafts SET status='cancelled' WHERE user_id=NEW.id AND status='pending';
                   UPDATE users SET loan_reminders=0 WHERE id=NEW.id;
                 END""")
+            store.conn.execute("""CREATE TRIGGER IF NOT EXISTS cancel_unlinked_ui
+                AFTER UPDATE OF telegram_id,telegram_linked_at ON users
+                WHEN OLD.telegram_id IS NOT NEW.telegram_id OR OLD.telegram_linked_at<>NEW.telegram_linked_at
+                BEGIN DELETE FROM telegram_ui WHERE user_id=NEW.id; END""")
             # Only incomplete duplicate link tokens need cleanup; never delete user entries.
             store.conn.execute("DELETE FROM links WHERE rowid NOT IN (SELECT max(rowid) FROM links GROUP BY user_id)")
             store.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS link_one_per_user ON links(user_id)")

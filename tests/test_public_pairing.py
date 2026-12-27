@@ -153,4 +153,25 @@ class PublicPairingTests(unittest.TestCase):
         self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
         self.assertIn(b'Loan due date',self.req(a,'/api/export.csv')[1])
 
+    def test_guided_callback_webhook_and_private_web_balance(self):
+        self.owner();a,b=self.client(),self.client();self.register(a,'guided-a');self.register(b,'guided-b')
+        self.pair(a,101,1);self.pair(b,202,2)
+        headers={'X-Telegram-Bot-Api-Secret-Token':'fixture-secret'}
+        with patch.dict('os.environ',{'TELEGRAM_BOT_TOKEN':'test-token-only','TELEGRAM_WEBHOOK_SECRET':'fixture-secret'}),patch('bot.api',return_value=True) as send:
+            def webhook(n,tid,text,callback=False):
+                event=self.upd(n,tid,text)
+                if callback:
+                    m=event['message'];event={'update_id':n,'callback_query':{'id':'fixture'+str(n),'from':m['from'],'data':text,'message':{'chat':m['chat'],'date':m['date']}}}
+                self.assertEqual(self.req(a,'/api/telegram/webhook',event,False,headers)[0],200)
+                return send.call_args.args[2]
+            r=webhook(100,101,'expense 25 food cash')
+            self.assertIn('No balance changed',r['text'])
+            code=next(b['callback_data'] for row in r['reply_markup']['inline_keyboard'] for b in row if b['text']=='✓ Confirm')
+            self.assertIn('no longer active',webhook(101,202,code,True)['text'])
+            self.assertIn('Saved Expense',webhook(102,101,code,True)['text'])
+            self.assertIn('Already',webhook(102,101,code,True)['text'])
+            self.assertTrue(any(call.args[1]=='answerCallbackQuery' for call in send.call_args_list))
+        state=self.req(a,'/api/state')[1];self.assertEqual(state['summary']['expenses'],2500)
+        self.assertEqual(len(state['entries']),1);self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
+
 if __name__=='__main__':unittest.main()

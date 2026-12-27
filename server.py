@@ -318,9 +318,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "Invalid update."}, 400)
         import bot
         result = bot.handle(update)
-        if bot.deliverable(result,(update.get("message") or {}).get("date")):
+        if result:
             try:
-                bot.api(token, "sendMessage", {"chat_id": result[0], "text": result[1]})
+                bot.send_result(token,update,result)
             except Exception:
                 # Telegram may retry this update; entry refs and atomic undo
                 # prevent a repeated debit from the same update.

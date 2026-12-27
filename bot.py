@@ -3,6 +3,7 @@ import json, os, re, urllib.request, urllib.error, time
 from decimal import Decimal
 import ledger as L
 import loans_bot as LB
+import guided_bot as GB
 ALIASES={"food":"Food","lunch":"Food","dinner":"Food","breakfast":"Food","khawa":"Food","khabar":"Food","খাবার":"Food","খাওয়া":"Food","riksha":"Transport","rickshaw":"Transport","bus":"Transport","uber":"Transport","transport":"Transport","রিকশা":"Transport","ভাড়া":"Transport","study":"Education","education":"Education","book":"Education","university":"Education","shopping":"Shopping","bill":"Bills","internet":"Bills","subscription":"Subscriptions","medicine":"Health","health":"Health","rent":"Housing","salary":"Salary","freelance":"Freelance","business":"Business","baba":"Family","ma":"Family","maa":"Family","mother":"Family","father":"Family","বাবা":"Family","মা":"Family","gift":"Gift"}
 def parse(c,u,text):
     text=text.translate(L.DIGITS).strip().replace("−","-")
@@ -29,7 +30,37 @@ def report(c,u,period):
     if period=="today":s=L.summary(c,u,L.today(),L.today())
     else:s=L.summary(c,u,*L.month_range())
     return f"{period.title()}\nIncome: {L.money(s['income'])}\nExpense: {L.money(s['expenses'])}\nNet: {L.money(s['savings'])}"
+def _private(chat,sender):
+    return (isinstance(chat,dict) and isinstance(sender,dict) and chat.get("type")=="private" and type(sender.get("id")) is int
+            and chat.get("id")==sender["id"] and sender["id"]>0)
+
+def message_date(update):
+    return ((update.get("callback_query") or {}).get("message") or update.get("message") or {}).get("date")
+
+def callback_handle(update):
+    q=update.get("callback_query") or {}
+    if not isinstance(q,dict):return None
+    msg=q.get("message") or {}
+    if not isinstance(msg,dict):return None
+    chat=msg.get("chat") or {}
+    sender=q.get("from") or {};data=q.get("data");date=msg.get("date");qid=q.get("id")
+    if (not _private(chat,sender) or type(date) is not int or not isinstance(qid,str) or not qid or len(qid)>128
+        or not isinstance(data,str) or len(data.encode("utf-8","surrogatepass"))>64 or type(update.get("update_id")) is not int or update["update_id"]<0):
+        return None
+    tid=sender["id"]
+    with L.connect(True) as c:
+        u=L.user_by_telegram(c,tid,date)
+        if not u:return tid,"Open your own PocketLedger website and securely link Telegram before using buttons."
+        if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Please wait a minute.",u
+        try:
+            text,keyboard=GB.callback(c,u,tid,date,update["update_id"],data)
+            return tid,text,u,keyboard
+        except (L.Invalid,ValueError) as e:
+            text=str(e) if isinstance(e,L.Invalid) else "Invalid or stale button. Open the menu."
+            return tid,text,u,GB.section()
+
 def handle(update):
+    if update.get("callback_query"):return callback_handle(update)
     msg=update.get("message") or {};chat=msg.get("chat") or {};sender=msg.get("from") or {}
     if chat.get("type")!="private" or type(sender.get("id")) is not int or chat.get("id")!=sender["id"] or sender["id"]<=0:return None
     if type(update.get("update_id")) is not int or update["update_id"]<0:return None
@@ -50,7 +81,10 @@ def handle(update):
         if not u:return tid,"Welcome to PocketLedger!\n1. Open "+site+" and create your own account or sign in.\n2. Open Telegram bot → Generate secure link → Open Telegram.\n3. Confirm the code here on your signed-in website.\nOne bot, your own private ledger. No bank/MFS login needed."
         if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Please wait a minute."
         try:
-            if cmd in {"/start","/help"}:return tid,LB.HELP,u
+            if cmd in {"/start","/menu"}:
+                title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"home")
+                return tid,title,u,keys
+            if cmd=="/help":return tid,LB.HELP+"\n/menu opens the button-first guided menu.",u,GB.section()
             if cmd in {"/balance","/wallets"}:
                 ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"]),u
             if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:]),u
@@ -62,11 +96,15 @@ def handle(update):
                 return tid,{"already":"Already handled.","none":"No Telegram entry to undo.","done":"Last Telegram entry undone.",
                     "blocked":"Cannot undo this principal while a related settlement depends on it. Review settlements on the website first.",
                     "busy":"Your ledger is busy. Try /undo again."}[result],u
-            if cmd in {"/lend","/collect","/borrow","/repay"}:text=cmd+" "+arg
+            guided=GB.text_input(c,u,tid,message_date,update["update_id"],text,ALIASES)
+            if guided is not None:return tid,guided[0],u,guided[1]
+            if cmd in {"/lend","/collect","/borrow","/repay"}:text=cmd[1:]+" "+arg
+            text=GB.normalize_loan_shortcut(text)
             p=parse(c,u,text)
             if p["kind"] in L.LOAN_KINDS:
                 result=L.stage_loan(c,u,tid,message_date,f"tgloan:{update['update_id']}",p)
-                return tid,LB.result_text(c,u,result),u
+                reply=LB.result_text(c,u,result)
+                return tid,reply,u,GB.loan_buttons(reply) or GB.section()
             e,fresh=L.add_entry(c,u,p,"telegram",f"tg:{update['update_id']}")
             if not fresh:return tid,"Already recorded.",u
             ws=L.wallets(c,u);w=next(w for w in ws if w["id"]==p["wallet_id"]);reply=f"Saved {p['kind']}: {L.money(L.amount(p['amount']))} · {p['category']}\n{w['name']}: {L.money(w['balance'])}\nTotal: {L.money(sum(w['balance'] for w in ws))}"
@@ -86,6 +124,16 @@ def api(token,method,payload):
     with urllib.request.urlopen(req,timeout=40) as r:result=json.load(r)
     if not result.get("ok"):raise RuntimeError("Telegram API error")
     return result["result"]
+def send_result(token,update,result):
+    if not deliverable(result,message_date(update)):return False
+    if update.get("callback_query"):
+        try:api(token,"answerCallbackQuery",{"callback_query_id":update["callback_query"]["id"]})
+        except Exception:pass  # An expired callback acknowledgement must not hide a saved ledger response.
+    payload={"chat_id":result[0],"text":result[1]}
+    if len(result)>3 and result[3]:payload["reply_markup"]=result[3]
+    api(token,"sendMessage",payload)
+    return True
+
 def daily(token):
     if os.getenv("TELEGRAM_DAILY_SUMMARY","0")!="1" or L.now().hour<21:return
     with L.connect() as c:users=L.telegram_users(c)
@@ -112,9 +160,9 @@ def run():
     with L.connect() as c:v=L.bot_state_get(c,'offset');offset=int(v) if v else 0
     while True:
         try:
-            for update in api(token,"getUpdates",{"offset":offset,"timeout":25,"allowed_updates":["message"]}):
+            for update in api(token,"getUpdates",{"offset":offset,"timeout":25,"allowed_updates":["message","callback_query"]}):
                 result=handle(update)
-                if deliverable(result,(update.get("message") or {}).get("date")):api(token,"sendMessage",{"chat_id":result[0],"text":result[1]})
+                send_result(token,update,result)
                 offset=update["update_id"]+1
                 with L.connect(True) as c:L.bot_state_set(c,'offset',offset)
             daily(token)

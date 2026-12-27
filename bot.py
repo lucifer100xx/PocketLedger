@@ -151,24 +151,9 @@ def send_result(token,update,result):
     return True
 
 def daily(token):
-    if os.getenv("TELEGRAM_DAILY_SUMMARY","0")!="1" or L.now().hour<21:return
-    with L.connect() as c:users=L.telegram_users(c)
-    for u,tid in users:
-        key="daily:"+L.today()
-        with L.connect() as c:
-            if L.notified(c,u,key):continue
-            msg=report(c,u,"today")
-            dues=L.due_recurring(c,u)
-            if dues:msg+="\nDue: "+", ".join(r["name"] for r in dues[:8])
-            if L.loan_reminders(c,u,tid):
-                loans=L.due_loans(c,u)
-                if loans:
-                    msg+="\nLoan reminders (your private ledger):\n"+"\n".join(
-                        f"{name}: {L.money(i['remaining'])} {i['direction']} · {i['due']}" for name,i in loans[:8])
-                    msg+="\nUse /due for the complete list."
-        if not deliverable((tid,msg,u)):continue
-        api(token,"sendMessage",{"chat_id":tid,"text":msg})
-        with L.connect(True) as c:L.mark_notified(c,u,key)
+    if os.getenv("TELEGRAM_SCHEDULE_ENABLED","0")!="1":return
+    import guided_schedules as SC
+    return SC.run_batch(lambda tid,msg:api(token,"sendMessage",{"chat_id":tid,"text":msg}))
 def run():
     token=os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:raise SystemExit("Set TELEGRAM_BOT_TOKEN in the environment.")

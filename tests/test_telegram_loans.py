@@ -1,4 +1,4 @@
-import os, re, sqlite3, tempfile, time, unittest
+import os, re, sqlite3, tempfile, time, unittest, json
 from datetime import timedelta
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -134,15 +134,17 @@ class TelegramLoanTests(unittest.TestCase):
         self.assertIn("Overdue · partially settled",self.send("/loan Rahim"))
         self.assertIn(old_due,self.send("/due"))
         self.assertIn("enabled",self.send("/loanreminders on"))
-        # Existing daily summaries may go to all linked users when the operator
-        # enables that worker; only the opted-in owner receives their own loan text.
+        # New schedule requires both the explicit due preference and legacy
+        # loan-specific opt-in, and sends aggregate counts only to that owner.
         evening=L.now().replace(hour=21)
-        with patch.dict(os.environ,{"TELEGRAM_DAILY_SUMMARY":"1"}),patch("ledger.now",return_value=evening),patch("bot.api",return_value=True) as send:
+        with L.connect(True) as c:c.update("users",[("id","eq",self.a)],{"telegram_schedule":json.dumps({"due":True,"daily":False,"weekly":False,"budget":False,"hour":21})})
+        with patch.dict(os.environ,{"TELEGRAM_SCHEDULE_ENABLED":"1"}),patch("ledger.now",return_value=evening),patch("bot.api",return_value=True) as send:
             bot.daily("fixture");bot.daily("fixture")
             msgs=[call.args[2] for call in send.call_args_list]
-            self.assertEqual(len(msgs),2)
-            self.assertIn("Loan reminders",next(x["text"] for x in msgs if x["chat_id"]==101))
-            self.assertNotIn("Rahim",next(x["text"] for x in msgs if x["chat_id"]==202))
+            self.assertEqual(len(msgs),1)
+            self.assertEqual(msgs[0]["chat_id"],101)
+            self.assertIn("1 loan records",msgs[0]["text"])
+            self.assertNotIn("Rahim",msgs[0]["text"])
         self.record("collect 60 from Rahim")
         d=self.state()["debts"]["Rahim"]
         self.assertEqual(d["next_due"],new_due);self.assertEqual(d["overdue_receivable"],0)

@@ -185,7 +185,7 @@ class SupabaseStore:
         return params
 
     def _request(self, method, table, params=None, body=None, prefer=None, rpc=False, count=False):
-        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan", "ui_put", "ui_commit", "ui_manage", "ui_plan"}
+        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan", "ui_put", "ui_commit", "ui_manage", "ui_plan", "ui_recurring", "schedule_claim"}
         if rpc and table not in rpcs: raise StoreError("Unknown RPC.")
         url = f"{self.base}/rpc/pocketledger_{table}" if rpc else f"{self.base}/{self._physical(table)}"
         if params:
@@ -316,7 +316,7 @@ def init(sqlite_path):
             for table, col, definition in (
                 ("users","recovery_hash","TEXT"), ("users","telegram_linked_at","INTEGER NOT NULL DEFAULT 0"),
                 ("links","claimed_telegram_id","INTEGER"),("links","confirmation_hash","TEXT"),
-                ("entries","loan_due","TEXT"),("users","loan_reminders","INTEGER NOT NULL DEFAULT 0"),("users","telegram_ui_version","INTEGER NOT NULL DEFAULT 1"),("users","telegram_management_version","INTEGER NOT NULL DEFAULT 1")):
+                ("entries","loan_due","TEXT"),("users","loan_reminders","INTEGER NOT NULL DEFAULT 0"),("users","telegram_ui_version","INTEGER NOT NULL DEFAULT 1"),("users","telegram_management_version","INTEGER NOT NULL DEFAULT 1"),("users","telegram_schedule","TEXT NOT NULL DEFAULT '{}'")):
                 have = {r[1] for r in store.conn.execute("PRAGMA table_info("+table+")")}
                 if col not in have: store.conn.execute("ALTER TABLE "+table+" ADD COLUMN "+col+" "+definition)
             store.conn.execute("""CREATE TRIGGER IF NOT EXISTS cancel_unlinked_loan_drafts
@@ -330,6 +330,10 @@ def init(sqlite_path):
                 AFTER UPDATE OF telegram_id,telegram_linked_at ON users
                 WHEN OLD.telegram_id IS NOT NEW.telegram_id OR OLD.telegram_linked_at<>NEW.telegram_linked_at
                 BEGIN DELETE FROM telegram_ui WHERE user_id=NEW.id; END""")
+            store.conn.execute("""CREATE TRIGGER IF NOT EXISTS reset_unlinked_schedule
+                AFTER UPDATE OF telegram_id,telegram_linked_at ON users
+                WHEN OLD.telegram_id IS NOT NEW.telegram_id OR OLD.telegram_linked_at<>NEW.telegram_linked_at
+                BEGIN UPDATE users SET telegram_schedule='{}' WHERE id=NEW.id; END""")
             # Only incomplete duplicate link tokens need cleanup; never delete user entries.
             store.conn.execute("DELETE FROM links WHERE rowid NOT IN (SELECT max(rowid) FROM links GROUP BY user_id)")
             store.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS link_one_per_user ON links(user_id)")

@@ -223,4 +223,30 @@ class PublicPairingTests(unittest.TestCase):
             self.assertEqual(self.req(a,'/api/state')[1]['budgets'][0]['limit_amount'],150000)
             self.assertEqual(self.req(b,'/api/state')[1]['budgets'],[])
 
+    def test_recurring_schedule_webhook_private_sync(self):
+        self.owner();a,b=self.client(),self.client();self.register(a,'schedules-a');self.register(b,'schedules-b')
+        self.pair(a,101,1);self.pair(b,202,2)
+        headers={'X-Telegram-Bot-Api-Secret-Token':'fixture-secret'}
+        with patch.dict('os.environ',{'TELEGRAM_BOT_TOKEN':'test-token-only','TELEGRAM_WEBHOOK_SECRET':'fixture-secret'}),patch('bot.api',return_value=True) as send:
+            def webhook(n,tid,text,callback=False):
+                event=self.upd(n,tid,text)
+                if callback:
+                    m=event['message'];event={'update_id':n,'callback_query':{'id':'fixture'+str(n),'from':m['from'],'data':text,'message':{'chat':m['chat'],'date':m['date']}}}
+                self.assertEqual(self.req(a,'/api/telegram/webhook',event,False,headers)[0],200)
+                return send.call_args.args[2]
+            def code(r,label):return next(x['callback_data'] for row in r['reply_markup']['inline_keyboard'] for x in row if x['text']==label)
+            r=webhook(201,101,'m:planadd:recurring',True);r=webhook(202,101,'Phone bill')
+            r=webhook(203,101,code(r,'Expense'),True);r=webhook(204,101,'500')
+            r=webhook(205,101,code(r,'Cash'),True);r=webhook(206,101,code(r,'Bills'),True)
+            r=webhook(207,101,L.today());r=webhook(208,101,code(r,'Monthly'),True)
+            self.assertEqual(self.req(a,'/api/state')[1]['recurring'],[])
+            confirmation=code(r,'✓ Confirm')
+            self.assertIn('no longer active',webhook(209,202,confirmation,True)['text'])
+            self.assertIn('saved',webhook(210,101,confirmation,True)['text'])
+            self.assertEqual(self.req(a,'/api/state')[1]['recurring'][0]['amount'],50000)
+            self.assertEqual(self.req(a,'/api/state')[1]['entries'],[])
+            self.assertEqual(self.req(b,'/api/state')[1]['recurring'],[])
+            r=webhook(211,101,'m:schedule:daily',True);confirmation=code(r,'✓ Confirm')
+            self.assertIn('saved',webhook(212,101,confirmation,True)['text'])
+            self.assertIn('Already',webhook(212,101,confirmation,True)['text'])
 if __name__=='__main__':unittest.main()

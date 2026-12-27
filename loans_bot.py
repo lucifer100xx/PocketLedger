@@ -147,5 +147,5 @@ def command(c,u,tid,message_date,update_id,cmd,arg):
             L.loan_reminders(c,u,tid,arg.lower()=="on")
         enabled=L.loan_reminders(c,u,tid)
         return ("Loan reminders "+("enabled" if enabled else "disabled")+
-                ". Daily private alerts require an enabled local polling worker; /due works anytime. No debtor is contacted.")
+                ". Scheduled loan counts also require enabling Due reminders under Settings and an operator-enabled scheduler; /due works anytime. No debtor is contacted.")
     return None

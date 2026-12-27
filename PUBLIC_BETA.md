@@ -23,7 +23,7 @@ As checked Dec 26, the live public configuration reported `signup:false` and an 
 1. Back up production securely, then run only `supabase/migrations/202612270003_telegram_loans.sql` in the existing project's SQL Editor (fresh deployments apply 001, 002, 003 in order). The new tables/RPCs are server-only; existing rows, wallet balances, user profiles and confirmed Telegram links are preserved.
 2. Deploy the newest main commit on Vercel (or redeploy if Git already triggered it). Keep the current Supabase project, service-role key, bot credentials, webhook and signup settings. If the migration has not yet been applied, old ordinary ledger commands still work; new confirmation/due functionality reports that the migration is missing.
 3. With your own isolated test profile or staging account, send a loan example from README. Verify the preview does not change balances, then confirm its one-time code. Verify the web Loans & dues page updates and another account cannot see the record. Repeat the confirmation; verify only one ledger entry. Test partial/full settlement, /loan, /due and /undo. Do not use a webhook + local polling worker simultaneously.
-4. Daily loan notifications are optional in the existing operator-enabled local polling worker. Vercel webhook alone does not schedule daily reminders; /due works on demand. No contacts other than the linked account owner are messaged.
+4. Private scheduled loan counts require both user Due reminders and /loanreminders on, plus an operator-enabled scheduler. Vercel webhook alone does not schedule reminders; /due works on demand. No contacts other than the linked account owner are messaged.
 
 ## User instructions
 1. Open the website, Create account (username, not email; use a unique password of 12+ characters).
@@ -46,3 +46,6 @@ After 004, apply additive `202612270005_telegram_management.sql` and deploy newe
 
 ## V3 planning deployment
 Apply additive `202612270006_telegram_planning.sql` after 005, then redeploy. The service-role-only planning RPC applies confirmed private wallet metadata, budget and goal mutations, with no wallet deletion or real payments. Verify two separate linked users, stale web edits, retries, and private data isolation. Existing credentials and webhook configuration do not change.
+
+## V3 recurring and reminder deployment
+Apply additive `202612270007_telegram_schedules.sql` after 006; redeploy. Existing templates and existing binding remain, all new schedules default off. Test confirmed recurring changes, pause/resume, and distinct private users with a staging bot. For automatic reminders, an authorized operator must separately enable `TELEGRAM_SCHEDULE_ENABLED=1` and run the trusted external scheduler `python tools/run_telegram_schedule.py --apply --limit 20` periodically (dry-run by default). No public scheduler route or automatic deployment; verify quiet hours, opt-in, unlink reset, and deduplication before enabling real sending. See README for capacity and at-most-once limitations.

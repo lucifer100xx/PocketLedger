@@ -37,3 +37,8 @@ Owner setup link rotated after live E2E test; test account deleted.
 - Private guided Telegram wallet creation/metadata edit, daily and monthly category budgets, savings goals with saved amount and optional due date, confirmed budget/goal removal.
 - Atomic migration 006 planning RPC with own-record snapshots, duplicate prevention, stale-preview guards and service-role isolation. No production reset, deploy, real Telegram messages or public signup changes.
 - Recurring write flows and scheduling, private receipt attachments remain pending.
+
+## V3 recurring and schedules milestone
+- Guided create/edit/pause/resume/delete of recurring expense/income templates with scoped snapshot-confirmation; templates do not automatically record ledger entries.
+- Opt-in due/budget/daily/weekly summary preferences, configurable 08–21 Dhaka send hour, quiet hours, private aggregate messages, unlink reset, bounded rotating scan, atomic at-most-once reservation. Added explicit trusted external runner; existing global daily-summary switch does not opt users in. No public endpoint.
+- Additive migration 007, mock private scheduler and webhook tests, isolated PostgreSQL tests. No live deployment, bot notification, credentials or signup change. Receipt attachments/privacy controls remain subsequent work.

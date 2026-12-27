@@ -13,7 +13,7 @@ class NaturalLoansTests(unittest.TestCase):
   m={'chat':{'type':'private','id':tid},'date':int(time.time())};u={'update_id':n,'callback_query':{'id':str(n),'from':{'id':tid},'data':text,'message':m}} if callback else {'update_id':n,'message':{**m,'from':{'id':tid},'text':text}}
   return bot.handle(u)
  def test_examples(self):
-  for text,kind,person,amount in [('Dhar dilam Rohan ke 500 TK cash','lend','Rohan','500'),('Rohan ke 500 TK dhar dilam cash theke','lend','Rohan','500'),('রোহানকে ৫০০ টাকা বিকাশ থেকে ধার দিলাম','lend','রোহান','500'),('রোহানের কাছ থেকে ১০০০ টাকা ধার নিলাম','borrow','রোহান','1000'),('Rohan theke 200 tk ferot pailam','collect','Rohan','200')]:
+  for text,kind,person,amount in [('Dhar dilam Rohan ke 500 TK cash','lend','Rohan','500'),('Rohan ke 500 TK dhar dilam cash theke','lend','Rohan','500'),('রোহানকে ৫০০ টাকা বিকাশ থেকে ধার দিলাম','lend','রোহান','500'),('রোহানের কাছ থেকে ১০০০ টাকা ধার নিলাম','borrow','রোহান','1000'),('Rohan theke 200 tk ferot pailam','collect','Rohan','200'),('Loan dilam 2000 rohan ke cash','lend','rohan','2000'),('Loan dilam 2000 rohan cash','lend','rohan','2000'),('rohan ke 2000 loan dilam cash','lend','rohan','2000'),('Loan nilam 500 Karim theke bkash','borrow','Karim','500'),('Rohan theke loan ferot pelam 300 cash','collect','Rohan','300'),('Karim ke loan ferot dilam 200 bkash','repay','Karim','200')]:
    k,d=NL.parse(text,self.wallets);self.assertEqual((k,d['person'],d['amount']),(kind,person,amount))
   k,d=NL.parse('Dhar er TK ferot pailam',self.wallets);self.assertEqual(k,'collect');self.assertNotIn('amount',d);self.assertNotIn('person',d)
   k,d=NL.parse('Dhar dilam Rohan ke 500 TK cash/bkash',self.wallets);self.assertNotIn('wallet_id',d)

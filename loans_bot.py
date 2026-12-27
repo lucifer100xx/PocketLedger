@@ -2,7 +2,8 @@
 import re, time
 import ledger as L
 
-EXAMPLES = ("lend 1000 to Rahim bkash | collect 300 from Rahim cash\n"
+EXAMPLES = ("loan dilam 2000 Rohan ke cash | loan nilam 500 Karim theke bkash\n"
+            "lend 1000 to Rahim bkash | collect 300 from Rahim cash\n"
             "borrow 500 from Karim cash | repay 200 to Karim bkash\n"
             "Optional: lend 1000 to Rahim via bkash due YYYY-MM-DD")
 HELP = ("+500 from baba | -100 food bkash | transfer 500 cash to nagad\n"+EXAMPLES+

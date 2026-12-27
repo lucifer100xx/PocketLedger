@@ -3,10 +3,10 @@ import re,unicodedata
 import ledger as L
 
 VERBS={
- "lend":[r"(?:dhar|dhor|ধার|ঋণ)\s+(?:dilam|dilum|dichi|diyesi|দিলাম|দিয়েছি|দিয়েছি)",r"(?:lent|gave\s+a\s+loan|lend)"],
- "borrow":[r"(?:dhar|dhor|ধার|ঋণ)\s+(?:nilam|nilum|nici|নিলাম|নিয়েছি|নিয়েছি)",r"(?:borrowed|borrow)"],
- "collect":[r"(?:ferot|ferat|ফেরত|ফিরত)\s+(?:pailam|pelam|paisi|পেলাম|পাইলাম|পেয়েছি|পেয়েছি)",r"(?:collected|collect|got\s+back|received\s+back)"],
- "repay":[r"(?:ferot|ferat|ফেরত|ফিরত)\s+(?:dilam|dilum|dichi|দিলাম|দিয়েছি|দিয়েছি)",r"(?:repaid|repay|paid\s+back)"],
+ "lend":[r"(?:dhar|dhor|loan|ধার|ঋণ)\s+(?:diye\s+)?(?:dilam|dilum|dichi|diyesi|diyechi|দিলাম|দিয়েছি|দিয়েছি)",r"(?:dilam|dichi|diyechi)\s+(?:loan|dhar)",r"(?:lent|gave\s+a\s+loan|lend)"],
+ "borrow":[r"(?:dhar|dhor|loan|ধার|ঋণ)\s+(?:nilam|nilum|nici|niyechi|নিলাম|নিয়েছি|নিয়েছি)",r"(?:nilam|nici|niyechi)\s+(?:loan|dhar)",r"(?:borrowed|borrow)"],
+ "collect":[r"(?:loan|dhar)\s+(?:ferot|ferat|back)\s+(?:pailam|pelam|paisi|পেলাম|পেয়েছি)",r"(?:ferot|ferat|ফেরত|ফিরত)\s+(?:pailam|pelam|paisi|পেলাম|পাইলাম|পেয়েছি|পেয়েছি)",r"(?:collected|collect|got\s+back|received\s+back)"],
+ "repay":[r"(?:loan|dhar)\s+(?:ferot|ferat|back)\s+(?:dilam|dilum|dichi|diyechi|দিলাম|দিয়েছি)",r"(?:loan|dhar)\s+(?:porishodh|porisodh)\s+(?:korlam|dilam)",r"(?:ferot|ferat|ফেরত|ফিরত)\s+(?:dilam|dilum|dichi|দিলাম|দিয়েছি|দিয়েছি)",r"(?:repaid|repay|paid\s+back)"],
 }
 # Existing syntax remains supported through the old parser and confirmation code.
 LEGACY=re.compile(r"^(?:(?:lend|collect|borrow|repay)|(?:dhar dilam|dhar nilam|ferot pelam|ferot dilam|ধার দিলাম|ধার নিলাম|ফেরত পেলাম|ফেরত দিলাম))\s+[\d,.]+\s+.+$",re.I)
@@ -29,6 +29,12 @@ def parse(text,wallets):
         for pat in patterns:
             matches.extend((kind,m.start(),m.end()) for m in re.finditer(r"(?<!\S)(?:"+pat+r")(?!\S)",work,re.I))
     if not matches:return None
+    # Overlapping patterns (e.g. 'loan ferot pelam' also contains 'ferot pelam')
+    # describe one action; keep the longest span, drop contained ones.
+    kept=[]
+    for m in sorted(matches,key=lambda x:-(x[2]-x[1])):
+        if not any(m[1]>=k[1] and m[2]<=k[2] for k in kept):kept.append(m)
+    matches=kept
     if '?' in text or re.search(r"(?<!\S)(?:na|not|don't|didn't|nai|will|would|if|না|নাই|নেই|হবে|dib[oae]|nib[oae])(?!\S)",work,re.I):raise L.Invalid("This does not sound like a completed loan entry. Use the menu to clarify.")
     kinds={m[0] for m in matches}
     if len(kinds)!=1 or len(matches)!=1:raise L.Invalid("More than one loan action. Record one at a time.")

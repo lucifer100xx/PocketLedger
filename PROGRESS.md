@@ -32,3 +32,8 @@ Owner setup link rotated after live E2E test; test account deleted.
 - Private Telegram history and search details, confirmed field edits, deletion and latest-entry undo. Version/snapshot validation guards stale web edits, retries, foreign entries, and loan settlement dependencies.
 - Confirmed month/all CSV export to a linked private chat only, in-memory bounded export with formula-safe text and duplicate claim protection; old explicit command behavior retained.
 - Additive migration 005 and isolated management tests (SQLite, mocked Telegram webhook and PGlite); no production deployment, data reset, real bot messages or signup change. Advanced guided wallet/budget/goal/recurring writes, receipt media and schedules remain pending.
+
+## V3 planning milestone
+- Private guided Telegram wallet creation/metadata edit, daily and monthly category budgets, savings goals with saved amount and optional due date, confirmed budget/goal removal.
+- Atomic migration 006 planning RPC with own-record snapshots, duplicate prevention, stale-preview guards and service-role isolation. No production reset, deploy, real Telegram messages or public signup changes.
+- Recurring write flows and scheduling, private receipt attachments remain pending.

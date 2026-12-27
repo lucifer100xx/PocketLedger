@@ -201,4 +201,26 @@ class PublicPairingTests(unittest.TestCase):
             self.assertIn(b'150.00',document.call_args.args[2]['data'])
             self.assertEqual(self.req(b,'/api/state')[1]['entries'],[])
 
+    def test_planning_webhook_and_web_sync(self):
+        self.owner();a,b=self.client(),self.client();self.register(a,'planning-a');self.register(b,'planning-b')
+        self.pair(a,101,1);self.pair(b,202,2)
+        headers={'X-Telegram-Bot-Api-Secret-Token':'fixture-secret'}
+        with patch.dict('os.environ',{'TELEGRAM_BOT_TOKEN':'test-token-only','TELEGRAM_WEBHOOK_SECRET':'fixture-secret'}),patch('bot.api',return_value=True) as send:
+            def webhook(n,tid,text,callback=False):
+                event=self.upd(n,tid,text)
+                if callback:
+                    m=event['message'];event={'update_id':n,'callback_query':{'id':'fixture'+str(n),'from':m['from'],'data':text,'message':{'chat':m['chat'],'date':m['date']}}}
+                self.assertEqual(self.req(a,'/api/telegram/webhook',event,False,headers)[0],200)
+                return send.call_args.args[2]
+            def code(r,label):return next(x['callback_data'] for row in r['reply_markup']['inline_keyboard'] for x in row if x['text']==label)
+            r=webhook(101,101,'m:planadd:budgets',True)
+            r=webhook(102,101,code(r,'Food'),True);r=webhook(103,101,code(r,'Monthly'),True);r=webhook(104,101,'1500')
+            self.assertEqual(self.req(a,'/api/state')[1]['budgets'],[])
+            confirmation=code(r,'✓ Confirm')
+            self.assertIn('no longer active',webhook(105,202,confirmation,True)['text'])
+            self.assertIn('saved',webhook(106,101,confirmation,True)['text'])
+            self.assertIn('Already',webhook(106,101,confirmation,True)['text'])
+            self.assertEqual(self.req(a,'/api/state')[1]['budgets'][0]['limit_amount'],150000)
+            self.assertEqual(self.req(b,'/api/state')[1]['budgets'],[])
+
 if __name__=='__main__':unittest.main()

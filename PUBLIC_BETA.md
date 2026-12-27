@@ -43,3 +43,6 @@ Run additive migration `202612270004_telegram_guided.sql` after existing 003; no
 
 ## V3 Phase 2 management deployment
 After 004, apply additive `202612270005_telegram_management.sql` and deploy newest main. Existing accounts, balances, and Telegram bindings are retained. The management RPC is service-role only. Confirm that a linked user can edit an own entry, cannot edit another user's entry, cannot confirm a stale preview or a loan change that would leave excess settlement, and receives a CSV only from their confirmed private chat. No new Telegram permissions are needed beyond message and callback_query. Keep public signup closed before the existing staging/security gate.
+
+## V3 planning deployment
+Apply additive `202612270006_telegram_planning.sql` after 005, then redeploy. The service-role-only planning RPC applies confirmed private wallet metadata, budget and goal mutations, with no wallet deletion or real payments. Verify two separate linked users, stale web edits, retries, and private data isolation. Existing credentials and webhook configuration do not change.

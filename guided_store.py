@@ -58,9 +58,12 @@ def confirm(c,u,tid,date,update,token,version):
     r=current(c,u,tid,date,True)
     if isinstance(c,S.SupabaseStore):
         import guided_management as M
+        import guided_planning as P
+        planned=bool(r and r["token"]==token and r["data"].get("operation") in P.OPERATIONS)
+        if planned:P.require_ready(c,u)
         managed=bool(r and r["token"]==token and r["data"].get("operation") in M.OPERATIONS)
         if managed:M.require_ready(c,u)
-        return c.rpc("ui_manage" if managed else "ui_commit",{"p_user":u,"p_telegram":tid,"p_message_date":date,"p_ref":ref,
+        return c.rpc("ui_plan" if planned else "ui_manage" if managed else "ui_commit",{"p_user":u,"p_telegram":tid,"p_message_date":date,"p_ref":ref,
              "p_token":token,"p_version":version,"p_now":t,"p_created":L.now().isoformat()})
     if L.notified(c,u,ref):return {"status":"already"}
     if not r or r["token"]!=token:return {"status":"stale"}
@@ -69,6 +72,8 @@ def confirm(c,u,tid,date,update,token,version):
     d=r["data"]
     if d.get("operation")!="entry":
         import guided_management as M
+        import guided_planning as P
+        if d.get("operation") in P.OPERATIONS:return P.commit_local(c,u,r,ref)
         return M.commit_local(c,u,r,ref)
     e=d["entry"]
     if e["kind"] in {"collect","repay"}:

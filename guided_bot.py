@@ -6,6 +6,7 @@ import ledger as L
 import loans_bot as LB
 import guided_store as G
 import guided_management as M
+import guided_planning as P
 
 KINDS=("income","expense","transfer","lend","collect","borrow","repay")
 CATEGORIES={"income":["Salary","Freelance","Family","Business","Gift","Other"],
@@ -51,6 +52,7 @@ def form(c,u,r):
     if not r or r["stage"] in {"done","cancelled"}:return menu()
     d=r["data"];
     if d.get("operation") in M.OPERATIONS:return management_form(c,u,r)
+    if d.get("operation") in P.OPERATIONS:return P.form(c,u,r)
     k=d.get("kind");stage=r["stage"];prefix=LABEL.get(k,"Entry")+" · "+stage.title()+"\n"
     b=lambda label,action,value=None:fb(r,label,action,value)
     rows=[]
@@ -180,6 +182,7 @@ def advance(c,u,tid,date,update,r,action,value=None):
         result=G.put(c,u,tid,date,update,r,"cancelled",{})
         return ("Cancelled. No balance changed.",section()) if result["status"]=="ok" else form(c,u,result.get("row"))
     if d.get("operation") in M.OPERATIONS:return management_advance(c,u,tid,date,update,r,action,value)
+    if d.get("operation") in P.OPERATIONS:return P.advance(c,u,tid,date,update,r,action,value)
     if action=="confirm":
         result=G.confirm(c,u,tid,date,update,r["token"],r["version"])
         if result["status"]=="saved":return f"Saved {LABEL[k]}: {L.money(d['entry']['amount'])}. Your web ledger is updated.",section([[button("Wallets","m:wallets"),button("History","m:history")]])
@@ -239,9 +242,8 @@ def menu_action(c,u,tid,date,update,name):
         if r:G.put(c,u,tid,date,update,r,"cancelled",{})
         return menu()
     if name=="loans":return LB.loans_report(c,u),section([[button("Lend","m:lend"),button("Collect","m:collect")],[button("Borrow","m:borrow"),button("Repay","m:repay")],[button("Due loans","m:due")]])
-    if name=="wallets":
-        ws=L.wallets(c,u);body="Wallet balances\n"+"\n".join(f"{w['name']}: {L.money(w['balance'])}" for w in ws[:30])+f"\nTotal: {L.money(sum(w['balance'] for w in ws))}"
-        return body,section([[button("Transfer","m:transfer")]])
+    if name in P.KEYS:return P.listing(c,u,name)
+    if name.startswith(("planadd:","planview:","planedit:","plandelete:")):return P.action(c,u,tid,date,update,name)
     if name=="history":return history_result(L.list_entries(c,u))
     if name.startswith("entry:"):return details(c,u,M.get_entry(c,u,name.split(":")[1]))
     if name.startswith("edit:"):
@@ -262,10 +264,6 @@ def menu_action(c,u,tid,date,update,name):
     if name=="reports":return "Reports · loans/transfers are not ordinary income or expenses.",section([[button("Today","m:today"),button("7 days","m:week"),button("Month","m:month")],[button("Export CSV","m:export")]])
     if name in {"today","week","month"}:return report(c,u,name),section([[button("Reports","m:reports")]])
     if name=="due":return LB.due_report(c,u),section()
-    if name=="budgets":
-        rows=L.budgets(c,u);return ("Budgets\n"+"\n".join(f"{b['category']} · {b['period']}: {L.money(b['spent'])} / {L.money(b['limit_amount'])}" for b in rows[:15]) if rows else "No budgets. Add budgets in your web dashboard."),section()
-    if name=="goals":
-        rows=c.select("goals",[("user_id","eq",u)]);return ("Goals\n"+"\n".join(f"{g['name']}: {L.money(g['saved'])} / {L.money(g['target'])}" for g in rows[:15]) if rows else "No savings goals. Add goals in your web dashboard."),section()
     if name=="recurring":
         rows=c.select("recurring",[("user_id","eq",u),("active","eq",1)],order=[("due",False)]);return ("Recurring bills & income\n"+"\n".join(f"{r['name']}: {L.money(r['amount'])} · {r['due']}" for r in rows[:15]) if rows else "No recurring items. Manage them in your web dashboard."),section([[button("Due","m:due")]])
     if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+os.getenv("PUBLIC_ORIGIN","https://pocketledger.zerostudio.tech").rstrip("/"),section()

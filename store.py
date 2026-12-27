@@ -185,7 +185,7 @@ class SupabaseStore:
         return params
 
     def _request(self, method, table, params=None, body=None, prefer=None, rpc=False, count=False):
-        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan", "ui_put", "ui_commit", "ui_manage"}
+        rpcs = {"public_ready", "rate", "create_account", "new_link", "claim_link", "confirm_link", "unlink", "reset_password", "undo_telegram", "issue_session", "stage_loan", "confirm_loan", "cancel_loan", "ui_put", "ui_commit", "ui_manage", "ui_plan"}
         if rpc and table not in rpcs: raise StoreError("Unknown RPC.")
         url = f"{self.base}/rpc/pocketledger_{table}" if rpc else f"{self.base}/{self._physical(table)}"
         if params:

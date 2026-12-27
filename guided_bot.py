@@ -314,6 +314,15 @@ def text_input(c,u,tid,date,update,text,aliases):
     natural=NL.parse(text,c.select("wallets",[("user_id","eq",u)]))
     if natural:
         kind,initial=natural
+        # Settlement without a name ('Loan mitiye dici 200'): fill the person
+        # only when exactly one outstanding loan in that direction can match
+        # (and covers the amount); otherwise the form asks for the name.
+        # The confirm screen always shows the filled name before saving.
+        if kind in {"collect","repay"} and "person" not in initial:
+            direction="receivable" if kind=="collect" else "payable"
+            amount=L.amount(initial["amount"]) if "amount" in initial else None
+            candidates=[name for name,d in L.debts(c,u).items() if d[direction]>0 and (amount is None or amount<=d[direction])]
+            if len(candidates)==1:initial["person"]=candidates[0]
         return start(c,u,tid,date,update,kind,initial)
     m=re.fullmatch(r"(income|received|expense|spent|khoroch|খরচ|আয়|আয়|জমা)\s+([\d,.]+)(?:\s+(.*))?",text,re.I)
     if m:
@@ -324,6 +333,9 @@ def text_input(c,u,tid,date,update,text,aliases):
             matches.sort(key=lambda w:len(L.person_key(w["name"])),reverse=True);longest=[w for w in matches if len(L.person_key(w["name"]))==len(L.person_key(matches[0]["name"]))]
             if len(longest)!=1:raise L.Invalid("Wallet name ambiguous; use the guided wallet buttons.")
             w=longest[0];d["wallet_id"]=w["id"];desc=" ".join(desc.split()[:-len(w["name"].split())])
+        if "wallet_id" not in d and not NL.wallet_mentioned(desc,ws):
+            cash=NL.cash_wallet_id(ws)
+            if cash is not None:d["wallet_id"]=cash
         if desc:
             found={aliases[t] for t in re.findall(r"\S+",desc.lower()) if t in aliases and aliases[t] in CATEGORIES[k]}
             if len(found)==1:d["category"]=found.pop()

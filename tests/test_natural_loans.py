@@ -44,6 +44,53 @@ class NaturalLoansTests(unittest.TestCase):
    self.assertEqual(L.debts(c,self.a)['rohan']['receivable'],200000)
    self.assertEqual(L.debts(c,self.b),{})
    self.assertEqual(next(w['balance'] for w in L.wallets(c,self.a) if w['name']=='Cash'),-200000)
+ def test_banglish_variants_cash_default(self):
+  cash=next(w['id'] for w in self.wallets if w['name']=='Cash');bkash=next(w['id'] for w in self.wallets if w['name']=='bKash');nagad=next(w['id'] for w in self.wallets if w['name']=='Nagad')
+  # (text, kind, person or None, amount or None, wallet_id or None)
+  for text,kind,person,amount,wallet in [
+   ('loan dilam rohan e 1000','lend','rohan','1000',cash),
+   ('loan er TK ferot pailam 500 Rohan er theke','collect','Rohan','500',cash),
+   ('Rohan loan er TK ferot dilo','collect','Rohan',None,cash),
+   ('Ami loan nilam 200 ayuf er theke','borrow','ayuf','200',cash),
+   ('Loan mitiye dici 200','repay',None,'200',cash),
+   ('rohan ferot dilo 500','collect','rohan','500',cash),
+   ('rohan loan ferot diche 500 bkash e','collect','rohan','500',bkash),
+   ('rohan dhar ferot diyeche 500','collect','rohan','500',cash),
+   ('loan mitiye dilam 200 karim ke','repay','karim','200',cash),
+   ('karim er loan mitiye disi 200 nagad','repay','karim','200',nagad),
+   ('porishodh kore dilam 200','repay',None,'200',cash),
+   ('loan shodh kore dilam 200 karim ke','repay','karim','200',cash),
+   ('mitiye dilam loan 200 karim ke','repay','karim','200',cash),
+   ('rohan loan mitiye dilo 500','collect','rohan','500',cash),
+   ('karim porishodh korlo 300 bkash','collect','karim','300',bkash),
+   ('ayuf er kach theke 200 tk loan nilam','borrow','ayuf','200',cash),
+   ('rohan ke 1000 tk loan dici','lend','rohan','1000',cash),
+   ('dhar kore nilam 300 karim er theke','borrow','karim','300',cash),
+   ('রোহান ফেরত দিলো ৫০০','collect','রোহান','500',cash),
+   ('লোন মিটিয়ে দিছি ২০০','repay',None,'200',cash),
+   ('loan dilam rohan 1000 cash/bkash','lend','rohan','1000',None)]:
+   with self.subTest(text=text):
+    k,d=NL.parse(text,self.wallets);self.assertEqual(k,kind)
+    self.assertEqual(d.get('person'),person);self.assertEqual(d.get('amount'),amount);self.assertEqual(d.get('wallet_id'),wallet)
+ def test_missing_amount_person_and_cash_confirm(self):
+  # Amount nai: invent na kore amount chaibe; wallet Cash default confirm-e dekhabe.
+  r=self.msg('Loan dilam 1000 rohan ke');self.assertIn('Lend',r[1]);self.assertIn('Wallet: Cash',r[1]);self.assertIn('No balance changed',r[1]);self.msg('/cancel')
+  # Existing receivable thakle ferot dilo (amount chara) amount chaibe, tarpor confirm.
+  r=self.msg('loan dilam rohan e 1000');code=next(b['callback_data'] for row in r[3]['inline_keyboard'] for b in row if b['text']=='✓ Confirm');self.assertIn('Saved',self.msg(code,101,True)[1])
+  r=self.msg('Rohan loan er TK ferot dilo');self.assertIn('Enter BDT amount',r[1])
+  r=self.msg('500');self.assertIn('Collect',r[1]);self.assertIn('Rohan',r[1]);self.assertIn('Wallet: Cash',r[1]);self.assertIn('No balance changed',r[1])
+  code=next(b['callback_data'] for row in r[3]['inline_keyboard'] for b in row if b['text']=='✓ Confirm');self.assertIn('Saved',self.msg(code,101,True)[1])
+  with L.connect() as c:self.assertEqual(L.debts(c,self.a)['rohan']['receivable'],50000)
+  # Name nai + ekta matro payable: auto-match, confirm screen-e name+Cash.
+  r=self.msg('Ami loan nilam 200 ayuf er theke');self.assertIn('Wallet: Cash',r[1]);code=next(b['callback_data'] for row in r[3]['inline_keyboard'] for b in row if b['text']=='✓ Confirm');self.assertIn('Saved',self.msg(code,101,True)[1])
+  r=self.msg('Loan mitiye dici 200');self.assertIn('Repay',r[1]);self.assertIn('ayuf',r[1]);self.assertIn('Wallet: Cash',r[1]);self.assertIn('No balance changed',r[1]);self.msg('/cancel')
+  # Dui payable thakle guess na kore name chaibe.
+  r=self.msg('loan nilam 300 karim er theke');code=next(b['callback_data'] for row in r[3]['inline_keyboard'] for b in row if b['text']=='✓ Confirm');self.assertIn('Saved',self.msg(code,101,True)[1])
+  r=self.msg('Loan mitiye dici 200');self.assertIn("person's name",r[1]);self.msg('/cancel')
+  # Income/expense wallet chara Cash default.
+  r=self.msg('baba theke 500 tk pailam');self.assertIn('Wallet: Cash',r[1]);self.msg('/cancel')
+  r=self.msg('khawadawa 100 tk khoroch korlam');self.assertIn('Wallet: Cash',r[1]);self.msg('/cancel')
+  r=self.msg('expense 100 food');self.assertIn('Wallet: Cash',r[1]);self.msg('/cancel')
  def test_natural_confirm_and_isolation(self):
   r=self.msg('Rohan ke 500 TK dhar dilam cash theke');self.assertIn('No balance changed',r[1]);self.assertIn('Rohan',r[1]);code=next(b['callback_data'] for row in r[3]['inline_keyboard'] for b in row if b['text']=='✓ Confirm')
   with L.connect() as c:self.assertEqual(L.debts(c,self.a),{})

@@ -1,7 +1,7 @@
 """Recognize explicit single income/expense statements, never post automatically."""
 import re,unicodedata
 import ledger as L
-from natural_loans import AMOUNT,CURRENCY,WALLET_NAMES,STOP,token_pattern
+from natural_loans import AMOUNT,CURRENCY,WALLET_NAMES,STOP,token_pattern,default_cash
 
 PATTERNS={"income":r"(?:income|deposit|জমা|আয়|আয়|বেতন\s+পেলাম|received|pailam|pelam|পাইলাম|পেলাম)","expense":r"(?:expense|spent|খরচ\s+(?:করলাম|হলো|হল)|khoroch\s+(?:korlam|hoilo|holo)|khoroch|khoroc|খরচ)"}
 def parse(text,wallets,aliases):
@@ -10,7 +10,7 @@ def parse(text,wallets,aliases):
     work=re.sub(r"[;:/!?।]+",' ',text);work=re.sub(r"৳(?=\d)",' ৳ ',work);work=re.sub(r"(?<=\d)(?:tk|taka|bdt|টাকা)(?!\w)",r" \g<0>",work,flags=re.I);work=' '.join(work.split())
     matches=[(kind,m) for kind,pat in PATTERNS.items() for m in re.finditer(r"(?<!\S)"+pat+r"(?!\S)",work,re.I)]
     if not matches:return None
-    if re.search(r'(?<!\S)(?:dhar|ঋণ|ধার|loan|ferot|ফেরত|repay|transfer|ট্রান্সফার)(?!\S)',work,re.I):raise L.Invalid("Clarify whether this is a loan, transfer, income or expense using the menu.")
+    if re.search(r'(?<!\S)(?:dhar|ঋণ|ধার|loan|লোন|ferot|ফেরত|mitiye|porishodh|shodh|মিটিয়ে|পরিশোধ|শোধ|repay|transfer|ট্রান্সফার)(?!\S)',work,re.I):raise L.Invalid("Clarify whether this is a loan, transfer, income or expense using the menu.")
     if '?' in text or len(matches)!=1 or re.search(r"(?<!\S)(?:na|not|don't|didn't|nai|না|নাই|নেই|হবে)(?!\S)",work,re.I):raise L.Invalid("Clarify one completed transaction at a time.")
     kind,m=matches[0];work=work[:m.start()]+' '+work[m.end():];d={}
     if re.search(r'(?<!\w)[+-]\s*\d',work):raise L.Invalid("Use a positive amount without a sign.")
@@ -23,8 +23,11 @@ def parse(text,wallets,aliases):
     for w in wallets:
         for alias in [w['name'],*WALLET_NAMES.get(L.person_key(w['name']),[])]:
             for m in re.finditer(token_pattern(alias),work,re.I):matched[w['id']]=w;spans.append((m.start(),m.end()))
+    # No wallet mentioned -> Cash default (confirm screen shows it);
+    # mentioned-but-unavailable/ambiguous -> guided picker clarifies.
+    wallet_id=default_cash(work,wallets,matched)
+    if wallet_id is not None:d['wallet_id']=wallet_id
     for a,b in sorted(set(spans),reverse=True):work=work[:a]+' '*(b-a)+work[b:]
-    if len(matched)==1:d['wallet_id']=next(iter(matched))
     for names in WALLET_NAMES.values():
         for alias in names:work=re.sub(token_pattern(alias),' ',work,flags=re.I)
     clear={'করলাম','হলো','হল','korlam','hoilo','holo','korsi','করেছি','খাবারে','food-e'}

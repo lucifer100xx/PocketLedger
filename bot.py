@@ -146,6 +146,10 @@ def handle(update):
     else:
         sender=((update.get("callback_query") or {}).get("from") or (update.get("message") or {}).get("from") or {})
         if isinstance(sender,dict) and str(sender.get("language_code","")).lower().startswith("bn"):lang="bn"
+    # Menu button sobsomoy: linked user-er prottek reply-te Main menu thakbe.
+    if len(result)>=3 and type(result[2]) is int:
+        mark=result[3] if len(result)>3 else None
+        result=(result[0],result[1],result[2],GB.with_menu(mark),*result[4:])
     return UI.localize(result,lang)
 
 def deliverable(result, message_date=None):
@@ -187,7 +191,7 @@ def send_result(token,update,result):
 def daily(token):
     if os.getenv("TELEGRAM_SCHEDULE_ENABLED","0")!="1":return
     import guided_schedules as SC
-    return SC.run_batch(lambda tid,msg:api(token,"sendMessage",{"chat_id":tid,"text":msg}))
+    return SC.run_batch(lambda tid,msg:api(token,"sendMessage",{"chat_id":tid,"text":msg,"reply_markup":GB.section()}))
 def run():
     token=os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:raise SystemExit("Set TELEGRAM_BOT_TOKEN in the environment.")

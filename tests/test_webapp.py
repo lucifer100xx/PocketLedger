@@ -46,5 +46,14 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("কীভাবে শুরু করবেন?", html)
         self.assertIn('id="register"', html)
 
+    def test_every_reply_keeps_main_menu_button(self):
+        for mark in (None, {}, GB.markup([[GB.button("✕ Cancel", "x")]]),
+                     GB.markup([[GB.web_button()]])):
+            rows = GB.with_menu(mark)["inline_keyboard"]
+            self.assertTrue(any(b.get("callback_data") == "m:home" for r in rows for b in r))
+        # Already present: not duplicated.
+        rows = GB.with_menu(GB.section())["inline_keyboard"]
+        self.assertEqual(sum(b.get("callback_data") == "m:home" for r in rows for b in r), 1)
+
 if __name__ == "__main__":
     unittest.main()

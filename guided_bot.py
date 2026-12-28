@@ -35,6 +35,12 @@ def menu():
       [button("Due","m:due"),button("Settings","m:settings")],
       [website_button()]])
 def section(rows=None):return markup((rows or [])+[[web_button("🌐 Open App"),menu_button()]])
+def with_menu(mark=None):
+    """Every linked-user reply keeps a Main menu button, whatever screen it is."""
+    if not mark or not mark.get("inline_keyboard"):return section()
+    rows=[list(r) for r in mark["inline_keyboard"]]
+    if any(b.get("callback_data")=="m:home" for r in rows for b in r):return markup(rows)
+    return markup(rows+[[menu_button()]])
 def fb(r,label,action,value=None):
     code=f"f:{r['token']}:{r['version']}:{action}"+(":"+str(value) if value is not None else "")
     if len(code.encode())>64:raise L.Invalid("Invalid button.")

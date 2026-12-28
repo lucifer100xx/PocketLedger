@@ -206,3 +206,11 @@ html[data-theme="pocketbook"] .metric.hero{padding-right:48px}
 html[data-theme="pocketbook"] .metric.hero:before{content:"";position:absolute;right:-2px;top:43%;width:32px;height:29px;background:radial-gradient(circle at 12px center,#ffd28c 0 4px,#8c4d27 4.5px 5px,transparent 5.5px),linear-gradient(135deg,#c77e4e,#a24a25);border:1px solid #843a1d;border-radius:8px 0 0 8px;box-shadow:inset 0 0 0 2px #d88f5b,0 2px 3px #63230c44;pointer-events:none}
 @media(min-width:761px){html[data-theme="pocketbook"] .shell[data-view="overview"] .heading:after{content:"";position:absolute;z-index:-1;inset:0 28% 0 36%;background:url('/art/pocketbook.svg') center bottom/auto 100% no-repeat;opacity:.76;pointer-events:none}}
 @media(max-width:760px){html[data-theme="pocketbook"] .mobile-brand:after{content:"";margin-left:auto;width:93px;height:43px;background:url('/art/pocketbook.svg') center/contain no-repeat;pointer-events:none}html[data-theme="pocketbook"] .overview-metrics .metric.hero{padding-right:48px}}
+
+/* Bot link + Bangla getting-started instructions on the sign-in page. */
+.bot-help{margin-top:18px;border-top:1px solid var(--border);padding-top:14px;text-align:left}
+.bot-help h2{font-size:16px;margin:0 0 8px}
+.bot-help ol{margin:0 0 12px;padding-left:20px;color:var(--muted);line-height:1.65;font-size:13.5px}
+.bot-help code{background:var(--accent2);border-radius:5px;padding:1px 5px;font-size:12.5px}
+.bot-link{display:block;text-align:center;background:var(--accent);color:var(--on);font-weight:700;border-radius:9px;padding:11px 13px;margin:8px 0}
+.side-bot .bot-link{font-size:12.5px;padding:9px 8px}

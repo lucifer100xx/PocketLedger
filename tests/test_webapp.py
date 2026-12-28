@@ -2,6 +2,7 @@ import hashlib, hmac, json, os, time, unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
 import guided_bot as GB
+from pathlib import Path
 import server
 
 TOKEN = "123456:fixture-token-for-tests-only-0000"
@@ -37,6 +38,13 @@ class WebAppTests(unittest.TestCase):
             self.assertIsNone(server.telegram_webapp_user(init_data(auth_date=int(time.time()) - 7200)))
             self.assertIsNone(server.telegram_webapp_user("hash=" + "0" * 64))
             self.assertIsNone(server.telegram_webapp_user(None))
+
+    def test_signin_page_has_bot_link_and_bangla_instructions(self):
+        html = Path("web/index.html").read_text(encoding="utf-8")
+        self.assertIn("https://t.me/Pocketledger_ex_bot", html)
+        self.assertIn("নতুন অ্যাকাউন্ট খুলুন", html)
+        self.assertIn("কীভাবে শুরু করবেন?", html)
+        self.assertIn('id="register"', html)
 
 if __name__ == "__main__":
     unittest.main()

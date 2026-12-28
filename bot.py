@@ -99,6 +99,9 @@ def _handle(update):
             if cmd=="/reset":
                 title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"reset")
                 return tid,title,u,keys
+            if cmd=="/settings":
+                title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"settings")
+                return tid,title,u,keys
             if cmd=="/language":
                 title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"language")
                 return tid,title,u,keys

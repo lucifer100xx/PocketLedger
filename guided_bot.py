@@ -313,7 +313,8 @@ def menu_action(c,u,tid,date,update,name):
     if name in {"lang:bn","lang:en"}:return UI.set_locale(c,u,tid,date,name.split(":")[1]),menu()[1]
     if name=="app":return "Open your full PocketLedger dashboard inside Telegram, or in your browser:\n"+site_url(),markup([[web_button()],[website_button()],[menu_button()]])
     if name=="reset":return put(c,u,tid,date,update,None,"confirm",{"operation":"ledger_reset","counts":L.reset_counts(c,u)})
-    if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+site_url(),section([[web_button()],[website_button()],[button("Reminder preferences","m:schedule")],[button("Language / ভাষা","m:language"),button("↺ Reset ledger","m:reset")]])
+    if name=="help":return LB.HELP+"\n/menu opens the button-first guided menu.\n/app opens the full PocketLedger dashboard inside Telegram.\n/reset starts fresh after confirmation (account and Telegram link stay).",section([[button("Settings","m:settings")]])
+    if name=="settings":return "Settings · choose an option below.\nAccount link/unlink, export and delete are on your signed-in website:\n"+site_url(),section([[web_button()],[website_button()],[button("Reminder preferences","m:schedule"),button("Language / ভাষা","m:language")],[button("Help","m:help"),button("↺ Reset ledger","m:reset")]])
     return menu()
 def callback(c,u,tid,date,update,data):
     if data.startswith("m:"):return menu_action(c,u,tid,date,update,data[2:])

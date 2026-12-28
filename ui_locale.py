@@ -97,12 +97,14 @@ def localize(result,lang):
 
 EXACT["loan dilam 2000 Rohan ke cash | loan nilam 500 Karim theke bkash"]="উদাহরণ: রোহানকে ২০০০ টাকা ক্যাশ থেকে লোন দিলাম | করিমের কাছ থেকে ৫০০ টাকা বিকাশে লোন নিলাম"
 
-LABELS.update({"↺ Reset ledger":"↺ হিসাব রিসেট","✓ Confirm reset":"✓ রিসেট নিশ্চিত করুন"})
+LABELS.update({"Reminder preferences":"রিমাইন্ডার সেটিংস","Help":"সাহায্য","↺ Reset ledger":"↺ হিসাব রিসেট","✓ Confirm reset":"✓ রিসেট নিশ্চিত করুন"})
 EXACT.update({
 "Reset your ledger and start fresh?":"হিসাব রিসেট করে নতুন করে শুরু করবেন?",
 "Your account, Telegram link, wallets and language stay. This cannot be undone.":"আপনার অ্যাকাউন্ট, Telegram সংযোগ, ওয়ালেট ও ভাষা থাকবে। এটি ফেরানো যাবে না।",
 "Download a backup first if you may need these records.":"এই রেকর্ড পরে লাগতে পারে মনে হলে আগে ব্যাকআপ ডাউনলোড করুন।",
 "Ledger reset complete. Your wallets are back to ৳0.00 and Bangla Pocketbook is your default theme.":"হিসাব রিসেট হয়েছে। সব ওয়ালেট ৳0.00-তে ফিরেছে এবং Bangla Pocketbook এখন ডিফল্ট থিম।",
 "Ledger changed since preview. Open reset again and review the new counts.":"প্রিভিউয়ের পর হিসাব বদলেছে। রিসেট আবার খুলে নতুন সংখ্যা দেখুন।",
+"Settings · choose an option below.":"সেটিংস · নিচ থেকে একটি অপশন বেছে নিন।",
+"Account link/unlink, export and delete are on your signed-in website:":"অ্যাকাউন্ট সংযোগ/বিচ্ছিন্ন, এক্সপোর্ট ও মুছে ফেলা আপনার লগইন করা ওয়েবসাইটে:",
 "/reset starts fresh after confirmation (account and Telegram link stay).":"/reset দিলে নিশ্চিত করার পর নতুন করে শুরু হবে (অ্যাকাউন্ট ও Telegram সংযোগ থাকবে)।",
 })

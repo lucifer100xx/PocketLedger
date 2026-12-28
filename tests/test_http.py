@@ -64,3 +64,25 @@ class HTTPTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(self.req(b,"/api/receipts/export")[1])) as z:self.assertNotIn(f"entry-{entry}.jpg",z.namelist())
         self.assertEqual(self.req(a,"/api/receipt/delete",{"entry_id":entry,"confirm":True})[0],200);self.assertEqual(self.req(a,path)[0],400)
         self.assertEqual(self.req(a,"/api/entries/delete",{"id":entry})[0],200)
+
+    def test_artwork_theme_preferences(self):
+        a,b=self.client(),self.client()
+        self.assertEqual(self.req(a,"/api/login",{"username":"owner","password":"strong-test-password"})[0],200)
+        self.assertEqual(self.req(b,"/api/login",{"username":"other","password":"second-test-password"})[0],200)
+        def state(c):return json.loads(self.req(c,"/api/state")[1])
+        before,other=state(a),state(b)
+        for theme in ("everyday","pocketbook"):
+            self.assertEqual(self.req(a,"/api/settings",{"theme":theme})[0],200)
+            now=state(a)
+            self.assertEqual(now["profile"]["theme"],theme)
+            self.assertEqual(now["profile"]["default_wallet"],before["profile"]["default_wallet"])
+            self.assertEqual(now["wallets"],before["wallets"])
+            self.assertEqual(now["entries"],before["entries"])
+            self.assertEqual(state(b)["profile"],other["profile"])
+        self.assertEqual(self.req(a,"/api/settings",{"theme":"unknown"})[0],400)
+        self.assertEqual(self.req(a,"/api/settings",{"theme":"everyday","default_wallet":other["wallets"][0]["id"]})[0],400)
+        self.assertEqual(state(a)["profile"]["theme"],"pocketbook")
+        self.assertEqual(self.req(a,"/api/settings",{"theme":"everyday","default_wallet":before["wallets"][0]["id"]})[0],200)
+        for path in ("/art/everyday.svg","/art/pocketbook.svg"):
+            status,data,h=self.req(self.client(),path);self.assertEqual(status,200);self.assertEqual(h["Content-Type"],"image/svg+xml");self.assertIn(b"<svg",data)
+        self.assertEqual(self.req(self.client(),"/api/settings",{"theme":"everyday"})[0],401)

@@ -127,3 +127,6 @@ Examples (common deterministic language patterns; not an AI model):
 - `cash theke bkash e 500 tk transfer korlam`
 
 Natural-language forms detect clear actions and amounts; missing names, wallets or types are asked through guided forms, multiple wallets/amounts or uncertain directions are not silently guessed. Confirm the preview; nothing is saved without confirmation for natural-language forms. Explicit older `/lend`, compact aliases, +/− and transfer syntax retain their existing behavior. Bangla menu, prompts, common validation messages, reports and reminder settings use localized labels; commands, custom names/notes and unsupported technical errors retain their original text. No external AI API, bank/MFS transfer or real payment occurs.
+
+### Artwork themes
+PocketLedger offers two selectable themes: **06 · Illustrated Everyday** (default display) and **03 · Bangla Pocketbook**. Choose one directly in the dashboard header or under Settings → Preferences; the signed-in profile remembers it across devices. Existing legacy theme values display Illustrated Everyday until changed. Both designs use the same live ledger data and all existing features. No database migration is required for the artwork/theme update. The two illustrations are local SVG assets served by the application.

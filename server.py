@@ -153,7 +153,9 @@ class Handler(BaseHTTPRequestHandler):
             url = urlsplit(self.path); p = url.path; q = parse_qs(url.query)
             static = {"/": ("index.html", "text/html; charset=utf-8"),
                       "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-                      "/style.css": ("style.css", "text/css; charset=utf-8")}
+                      "/style.css": ("style.css", "text/css; charset=utf-8"),
+                      "/art/everyday.svg": ("art/everyday.svg", "image/svg+xml"),
+                      "/art/pocketbook.svg": ("art/pocketbook.svg", "image/svg+xml")}
             if p in static:
                 file, typ = static[p]
                 return self.send(200, (ROOT / "web" / file).read_bytes(), typ)
@@ -267,9 +269,11 @@ class Handler(BaseHTTPRequestHandler):
                     L.delete_record(c, u, p.split("/")[2], d["id"])
                 elif p == "/api/settings":
                     theme = d.get("theme")
-                    if theme not in {"sage", "dark", "navy"}: raise L.Invalid("Invalid theme.")
-                    w = L.require_wallet(c, u, d.get("default_wallet"))
-                    c.update("users", [("id", "eq", u)], {"theme": theme, "default_wallet": w})
+                    if theme not in {"sage", "dark", "navy", "everyday", "pocketbook"}: raise L.Invalid("Invalid theme.")
+                    changes = {"theme": theme}
+                    if "default_wallet" in d:
+                        changes["default_wallet"] = L.require_wallet(c, u, d["default_wallet"])
+                    c.update("users", [("id", "eq", u)], changes)
                 elif p == "/api/telegram/link":
                     code = L.link_code(c, u)
                     return self.json({"code": code, "url": f"https://t.me/{BOT_NAME}?start={code}" if BOT_NAME else None})

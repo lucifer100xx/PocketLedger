@@ -185,6 +185,13 @@ class Handler(BaseHTTPRequestHandler):
             static = {"/": ("index.html", "text/html; charset=utf-8"),
                       "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                       "/style.css": ("style.css", "text/css; charset=utf-8"),
+                      "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+                      "/pwa.js": ("pwa.js", "text/javascript; charset=utf-8"),
+                      "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+                      "/icons/pocketledger-180.png": ("icons/pocketledger-180.png", "image/png"),
+                      "/icons/pocketledger-192.png": ("icons/pocketledger-192.png", "image/png"),
+                      "/icons/pocketledger-512.png": ("icons/pocketledger-512.png", "image/png"),
+                      "/icons/pocketledger-maskable-512.png": ("icons/pocketledger-maskable-512.png", "image/png"),
                       "/art/everyday.svg": ("art/everyday.svg", "image/svg+xml"),
                       "/art/pocketbook.svg": ("art/pocketbook.svg", "image/svg+xml")}
             if p in static:

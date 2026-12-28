@@ -49,6 +49,10 @@ Unrecognized descriptions go into Other; users can edit them on the website. Par
 - Three themes, responsive mobile navigation, private sign-in and Telegram linking
 - Visible Overview, Loans & dues, and Transactions refresh every 15 seconds while idle (not during editing); opening Loans or Transactions refreshes immediately, and Loans also provides a Refresh button. Loan due dates are included in exports and personal backups.
 
+## Install as an app (PWA)
+
+Open PocketLedger using HTTPS in Chrome/Edge or Safari. Choose **Install PocketLedger** on sign-in or at the dashboard footer, or use the browser's install/Add to Home Screen option. On iPhone/iPad: Safari → Share → Add to Home Screen. In the Telegram webview, open the site in your regular browser first. The installed app opens standalone and retains the normal authenticated experience. An internet connection is required; the service worker never caches financial information, API responses, receipts, or credentials. No database migration or new environment variables are needed.
+
 ## Configuration
 Set these as environment variables (not command arguments for secrets; do not commit .env):
 | variable | default / purpose |

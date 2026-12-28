@@ -214,3 +214,12 @@ html[data-theme="pocketbook"] .metric.hero:before{content:"";position:absolute;r
 .bot-help code{background:var(--accent2);border-radius:5px;padding:1px 5px;font-size:12.5px}
 .bot-link{display:block;text-align:center;background:var(--accent);color:var(--on);font-weight:700;border-radius:9px;padding:11px 13px;margin:8px 0}
 .side-bot .bot-link{font-size:12.5px;padding:9px 8px}
+
+/* Install controls preserve both existing artwork themes. */
+[data-install-app]{font-weight:650;min-height:44px;color:var(--accent);border-color:var(--accent);margin:.65rem 0}
+.auth-card [data-install-app]{display:block;width:100%}
+footer [data-install-app]{display:block;margin:.75rem auto 0}
+.pwa-installed [data-install-app]{display:none!important}
+#install-help{max-height:calc(100dvh - 2rem);overflow:auto}
+#install-help .dialog-heading form>button{margin:0;width:auto}
+@media(display-mode:standalone){[data-install-app]{display:none!important}}

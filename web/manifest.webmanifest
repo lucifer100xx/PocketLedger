@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "PocketLedger — Personal Finance",
+  "short_name": "PocketLedger",
+  "description": "Your private personal finance ledger for cash, bank, MFS and Telegram.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f2e7",
+  "theme_color": "#24594f",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "/icons/pocketledger-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/pocketledger-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/pocketledger-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

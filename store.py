@@ -232,7 +232,7 @@ class SupabaseStore:
         if limit:
             params.append(("limit", str(int(limit))))
             return self._request("GET", table, params)
-        primary = {"sessions": "token", "links": "code", "bot_state": "key", "notifications": "user_id,key", "rate_limits": "key", "telegram_ui": "user_id"}.get(table, "id")
+        primary = {"sessions": "token", "links": "code", "bot_state": "key", "notifications": "user_id,key", "rate_limits": "key", "telegram_ui": "user_id", "receipts": "user_id,entry_id"}.get(table, "id")
         ordered = [c for c, _ in order or []]
         sort = ",".join(f"{c}.{'desc' if d else 'asc'}" for c,d in order or [])
         extra = ",".join(c+".asc" for c in primary.split(",") if c not in ordered)

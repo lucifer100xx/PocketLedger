@@ -588,12 +588,14 @@ def reset_counts(c, u):
     rows = c.select("users", [("id", "eq", u)], limit=1)
     if not rows: raise Invalid("Unknown user.")
     user = rows[0]
+    # Select only key columns: counting must never download receipt
+    # image data or full entry rows just to show the warning screen.
     return {
-        "entries": len(c.select("entries", [("user_id", "eq", u)])),
-        "receipts": len(c.select("receipts", [("user_id", "eq", u)])) if "receipt_version" in user else 0,
-        "budgets": len(c.select("budgets", [("user_id", "eq", u)])),
-        "goals": len(c.select("goals", [("user_id", "eq", u)])),
-        "recurring": len(c.select("recurring", [("user_id", "eq", u)])),
+        "entries": len(c.select("entries", [("user_id", "eq", u)], columns=("id",))),
+        "receipts": len(c.select("receipts", [("user_id", "eq", u)], columns=("entry_id",))) if "receipt_version" in user else 0,
+        "budgets": len(c.select("budgets", [("user_id", "eq", u)], columns=("id",))),
+        "goals": len(c.select("goals", [("user_id", "eq", u)], columns=("id",))),
+        "recurring": len(c.select("recurring", [("user_id", "eq", u)], columns=("id",))),
     }
 
 def reset_ledger(c, u, expected=None):

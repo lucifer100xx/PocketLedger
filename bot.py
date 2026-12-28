@@ -4,6 +4,7 @@ from decimal import Decimal
 import ledger as L
 import loans_bot as LB
 import guided_bot as GB
+import store as S
 import ui_locale as UI
 ALIASES={"food":"Food","lunch":"Food","dinner":"Food","breakfast":"Food","khawa":"Food","khabar":"Food","খাবার":"Food","খাওয়া":"Food","riksha":"Transport","rickshaw":"Transport","bus":"Transport","uber":"Transport","transport":"Transport","রিকশা":"Transport","ভাড়া":"Transport","study":"Education","education":"Education","book":"Education","university":"Education","shopping":"Shopping","bill":"Bills","internet":"Bills","subscription":"Subscriptions","medicine":"Health","health":"Health","rent":"Housing","salary":"Salary","freelance":"Freelance","business":"Business","baba":"Family","ma":"Family","maa":"Family","mother":"Family","father":"Family","বাবা":"Family","মা":"Family","gift":"Gift"}
 def parse(c,u,text):
@@ -59,6 +60,8 @@ def callback_handle(update):
         except (L.Invalid,ValueError) as e:
             text=str(e) if isinstance(e,L.Invalid) else "Invalid or stale button. Open the menu."
             return tid,text,u,GB.section()
+        except S.StoreError:
+            return tid,"Something went wrong on our side. Open the menu and check your ledger before trying again.",u,GB.section()
 
 def _handle(update):
     if update.get("callback_query"):return callback_handle(update)
@@ -138,6 +141,8 @@ def _handle(update):
                         reply+=f"\nBudget alert: {b['category']} {b['period']} {b['spent']*100//b['limit_amount']}% used."
             return tid,reply,u
         except L.Invalid as e:return tid,str(e),u
+        except S.StoreError:
+            return tid,"Something went wrong on our side. Open the menu and check your ledger before trying again.",u,GB.section()
 def handle(update):
     result=_handle(update)
     if not result:return result

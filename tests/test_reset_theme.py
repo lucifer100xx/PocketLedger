@@ -80,6 +80,22 @@ class ResetThemeTests(unittest.TestCase):
         # Bot still works immediately after reset.
         self.assertIn("＋ আয়", str(self.send("/menu")[3]))
 
+    def test_supabase_receipts_select_never_orders_by_missing_id(self):
+        # Production receipts PK is (user_id, entry_id) with no id column;
+        # ordering a paginated select by id made PostgREST reject reset.
+        import store as S
+        store = S.SupabaseStore.__new__(S.SupabaseStore)
+        seen = {}
+        def fake(method, table, params=None, **kw):
+            seen["params"] = params
+            return ([{"entry_id": 1}], 1) if kw.get("count") else [{"entry_id": 1}]
+        store._request = fake
+        rows = store.select("receipts", [("user_id", "eq", self.a)], columns=("entry_id",))
+        self.assertEqual(rows, [{"entry_id": 1}])
+        order = dict(seen["params"])["order"].split(",")
+        self.assertIn("entry_id.asc", order)
+        self.assertNotIn("id.asc", order)
+
     def test_changed_counts_abort_reset(self):
         preview = self.send("/reset")
         with L.connect(True) as c:

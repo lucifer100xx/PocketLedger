@@ -7,7 +7,7 @@ Run behind HTTPS in production; set PUBLIC_ORIGIN + COOKIE_SECURE=1.
 import csv, getpass, hashlib, hmac, io, json, os, secrets, sys, time, zipfile, html, ipaddress, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, parse_qsl
 from http.cookies import SimpleCookie
 from decimal import Decimal
 import ledger as L
@@ -88,6 +88,34 @@ def xlsx(rows):
         z.writestr("xl/worksheets/sheet1.xml", sheet)
     return f.getvalue()
 
+def telegram_webapp_user(init_data):
+    """Verify Telegram Mini App initData (HMAC with the bot token) and return
+    the linked PocketLedger user id, or None. Never trust unverified fields."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if not re.fullmatch(r"\d+:[A-Za-z0-9_-]{20,}", token): return None
+    if not isinstance(init_data, str) or not 0 < len(init_data) <= 8192: return None
+    try: pairs = parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+    except ValueError: return None
+    fields = {}
+    for k, v in pairs:
+        if k in fields: return None
+        fields[k] = v
+    given = fields.pop("hash", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", given): return None
+    check = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    expect = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expect, given): return None
+    try:
+        auth_date = int(fields.get("auth_date", "0"))
+        user = json.loads(fields.get("user", "{}"))
+    except (ValueError, TypeError): return None
+    if not (time.time() - 3600 <= auth_date <= time.time() + 300): return None
+    tid = user.get("id") if isinstance(user, dict) else None
+    if type(tid) is not int or not 0 < tid < 2**63: return None
+    with L.connect() as c:
+        return L.user_by_telegram(c, tid, auth_date)
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
 
@@ -97,9 +125,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        # Telegram Mini App webview: only Telegram's own web clients may frame
+        # the dashboard; every other site is still blocked by frame-ancestors.
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'")
         if COOKIE_SECURE: self.send_header("Strict-Transport-Security", "max-age=31536000")
         for k, v in (extra or {}).items(): self.send_header(k, v)
         self.end_headers()
@@ -109,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(status, json.dumps(x, ensure_ascii=False).encode(), extra=extra)
 
     def token(self):
+        header = self.headers.get("X-Session", "")
+        if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", header): return header
         try:
             c = SimpleCookie(self.headers.get("Cookie", ""))
             return c["pl_session"].value if "pl_session" in c else ""
@@ -216,6 +247,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Origin") != ORIGIN or self.headers.get("X-Ledger-Request") != "1":
                 return self.json({"error": "Invalid origin."}, 403)
             d = self.payload()
+            if p == "/api/telegram/webapp":
+                if not throttle((self.client_key(), p), 30, 600):
+                    return self.json({"error": "Too many attempts. Try again later."}, 429)
+                u = telegram_webapp_user(d.get("init_data"))
+                if not u:
+                    return self.json({"error": "Telegram account is not linked yet. Sign in once and connect Telegram in Settings."}, 401)
+                with L.connect(True) as c:
+                    t = L.create_session(c, u, SESS_TTL)
+                return self.json({"ok": True, "token": t}, extra={"Set-Cookie": self.cookie(t)})
             if p == "/api/setup":
                 if not throttle((self.client_key(), p)):
                     return self.json({"error": "Too many attempts. Try again later."}, 429)

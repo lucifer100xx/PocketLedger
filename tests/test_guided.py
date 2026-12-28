@@ -30,7 +30,7 @@ class GuidedTests(unittest.TestCase):
     def state(self,u=None):
         with L.connect() as c:return L.state(c,u or self.a)
     def test_menu_income_private_confirm_duplicate_and_history(self):
-        r=self.send("/start");self.assertIn("Choose",r[1]);self.assertEqual(len(r[3]["inline_keyboard"]),6)
+        r=self.send("/start");self.assertIn("Choose",r[1]);self.assertEqual(len(r[3]["inline_keyboard"]),8)
         r=self.choose(r,"＋ Income");self.assertIn("Enter BDT",r[1])
         r=self.send("১২০.৫০");self.assertIn("category",r[1])
         r=self.choose(r,"Family");self.assertIn("wallet",r[1])

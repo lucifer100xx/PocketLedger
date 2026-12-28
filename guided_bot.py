@@ -21,15 +21,20 @@ LABEL={k:k.title() for k in KINDS}
 def button(label,code):return {"text":label[:60],"callback_data":code}
 def markup(rows):return {"inline_keyboard":rows}
 def menu_button():return button("⌂ Main menu","m:home")
+def site_url():return os.getenv("PUBLIC_ORIGIN","https://pocketledger.zerostudio.tech").rstrip("/")
+def web_button(label="🌐 Open PocketLedger App"):return {"text":label,"web_app":{"url":site_url()+"/"}}
+def website_button():return {"text":"↗ Open website","url":site_url()+"/"}
 def menu():
     return "PocketLedger · your private BDT ledger\nChoose what to do. No bank or MFS transfers occur.",markup([
+      [web_button()],
       [button("＋ Income","m:income"),button("− Expense","m:expense")],
       [button("⇄ Transfer","m:transfer"),button("Loans & dues","m:loans")],
       [button("Wallets","m:wallets"),button("History","m:history")],
       [button("Reports","m:reports"),button("Budgets","m:budgets")],
       [button("Goals","m:goals"),button("Recurring","m:recurring")],
-      [button("Due","m:due"),button("Settings","m:settings")]])
-def section(rows=None):return markup((rows or [])+[[menu_button()]])
+      [button("Due","m:due"),button("Settings","m:settings")],
+      [website_button()]])
+def section(rows=None):return markup((rows or [])+[[web_button("🌐 Open App"),menu_button()]])
 def fb(r,label,action,value=None):
     code=f"f:{r['token']}:{r['version']}:{action}"+(":"+str(value) if value is not None else "")
     if len(code.encode())>64:raise L.Invalid("Invalid button.")
@@ -282,7 +287,8 @@ def menu_action(c,u,tid,date,update,name):
     if name=="schedule" or name.startswith("schedule:"):return SC.action(c,u,tid,date,update,name)
     if name=="language":return "Choose language / ভাষা বেছে নিন",section([[button("বাংলা","m:lang:bn"),button("English","m:lang:en")]])
     if name in {"lang:bn","lang:en"}:return UI.set_locale(c,u,tid,date,name.split(":")[1]),menu()[1]
-    if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+os.getenv("PUBLIC_ORIGIN","https://pocketledger.zerostudio.tech").rstrip("/"),section([[button("Reminder preferences","m:schedule")],[button("Language / ভাষা","m:language")]])
+    if name=="app":return "Open your full PocketLedger dashboard inside Telegram, or in your browser:\n"+site_url(),markup([[web_button()],[website_button()],[menu_button()]])
+    if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+site_url(),section([[web_button()],[website_button()],[button("Reminder preferences","m:schedule")],[button("Language / ভাষা","m:language")]])
     return menu()
 def callback(c,u,tid,date,update,data):
     if data.startswith("m:"):return menu_action(c,u,tid,date,update,data[2:])

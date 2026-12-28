@@ -51,7 +51,7 @@ def callback_handle(update):
     tid=sender["id"]
     with L.connect(True) as c:
         u=L.user_by_telegram(c,tid,date)
-        if not u:return tid,"Open your own PocketLedger website and securely link Telegram before using buttons."
+        if not u:return tid,"Open your own PocketLedger website and securely link Telegram before using buttons.",None,GB.markup([[GB.web_button()],[GB.website_button()]])
         if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Please wait a minute.",u
         try:
             result=GB.callback(c,u,tid,date,update["update_id"],data)
@@ -90,7 +90,7 @@ def _handle(update):
             except L.Invalid as e:return tid,str(e)
         u=L.user_by_telegram(c,tid,message_date)
         site=os.getenv("PUBLIC_ORIGIN","https://pocketledger.zerostudio.tech").rstrip("/")
-        if not u:return tid,"Welcome to PocketLedger!\n1. Open "+site+" and create your own account or sign in.\n2. Open Telegram bot → Generate secure link → Open Telegram.\n3. Confirm the code here on your signed-in website.\nOne bot, your own private ledger. No bank/MFS login needed."
+        if not u:return tid,"Welcome to PocketLedger!\n1. Tap Open PocketLedger App below and create your own account or sign in.\n2. Open Telegram bot → Generate secure link → Open Telegram.\n3. Confirm the code here on your signed-in website.\nOne bot, your own private ledger. No bank/MFS login needed.",None,GB.markup([[GB.web_button()],[GB.website_button()]])
         if not L.rate(c,"tg-command:"+str(tid),60,60):return tid,"Too many requests. Please wait a minute."
         try:
             if cmd in {"/start","/menu"}:
@@ -99,10 +99,13 @@ def _handle(update):
             if cmd=="/language":
                 title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"language")
                 return tid,title,u,keys
-            if cmd=="/help":return tid,LB.HELP+"\n/menu opens the button-first guided menu.",u,GB.section()
+            if cmd in {"/app","/web","/website","/dashboard"}:
+                title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"app")
+                return tid,title,u,keys
+            if cmd=="/help":return tid,LB.HELP+"\n/menu opens the button-first guided menu.\n/app opens the full PocketLedger dashboard inside Telegram.",u,GB.section()
             if cmd in {"/balance","/wallets"}:
-                ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"]),u
-            if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:]),u
+                ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"]),u,GB.section()
+            if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:]),u,GB.section()
             reply=LB.command(c,u,tid,message_date,update["update_id"],cmd,arg)
             if reply is not None:return tid,reply,u
             if cmd=="/undo":
@@ -144,7 +147,7 @@ def handle(update):
 
 def deliverable(result, message_date=None):
     if not result:return False
-    if len(result)==2:return True
+    if len(result)==2 or result[2] is None:return True
     with L.connect() as c:return L.user_by_telegram(c,result[0],message_date)==result[2]
 
 def api(token,method,payload):

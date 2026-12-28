@@ -80,7 +80,7 @@ def create_user(username, password, mode="cli"):
             return u
         if mode=="owner" and count_users(c) or mode=="public" and not count_users(c): raise Invalid("Registration is not available.")
         try:
-            user = c.insert("users", {"username": username, "password": ph, "theme": "sage", "created": now().isoformat()})
+            user = c.insert("users", {"username": username, "password": ph, "theme": "pocketbook", "created": now().isoformat()})
         except Conflict:
             raise Invalid("Username unavailable.")
         u = user["id"]
@@ -582,6 +582,47 @@ def delete_account(c,u,password):
     if not rows or not isinstance(password,str) or len(password)>256 or not pw_check(password,rows[0]["password"]):raise Invalid("Current password is wrong.")
     c.delete("users",[("id","eq",u)])
 
+
+def reset_counts(c, u):
+    """Counts shown before a fresh-start reset; scoped to one account."""
+    rows = c.select("users", [("id", "eq", u)], limit=1)
+    if not rows: raise Invalid("Unknown user.")
+    user = rows[0]
+    return {
+        "entries": len(c.select("entries", [("user_id", "eq", u)])),
+        "receipts": len(c.select("receipts", [("user_id", "eq", u)])) if "receipt_version" in user else 0,
+        "budgets": len(c.select("budgets", [("user_id", "eq", u)])),
+        "goals": len(c.select("goals", [("user_id", "eq", u)])),
+        "recurring": len(c.select("recurring", [("user_id", "eq", u)])),
+    }
+
+def reset_ledger(c, u, expected=None):
+    """Start fresh without deleting the account or Telegram link.
+
+    Removes this account's entries, receipts, budgets, goals, recurring
+    templates, pending loan drafts and audit rows, returns every wallet
+    opening balance to zero, and restores the Bangla Pocketbook default.
+    Wallets, password/recovery, sessions, language and the Telegram link stay.
+    Notifications are kept so an old Telegram update cannot replay into the
+    fresh ledger. The preview counts must still match, so a record added
+    after the warning screen is never silently swept into the reset.
+    """
+    counts = reset_counts(c, u)
+    if expected is not None and counts != expected:
+        raise Invalid("Ledger changed since preview. Open reset again and review the new counts.")
+    user = c.select("users", [("id", "eq", u)], limit=1)[0]
+    if "receipt_version" in user:
+        c.delete("receipts", [("user_id", "eq", u)])
+    if "loan_reminders" in user:
+        c.delete("telegram_loan_drafts", [("user_id", "eq", u)])
+    for table in ("recurring", "budgets", "goals", "entries", "audit"):
+        c.delete(table, [("user_id", "eq", u)])
+    c.update("wallets", [("user_id", "eq", u)], {"opening": 0})
+    changes = {"theme": "pocketbook"}
+    if "loan_reminders" in user: changes["loan_reminders"] = 0
+    if "telegram_schedule" in user: changes["telegram_schedule"] = "{}"
+    c.update("users", [("id", "eq", u)], changes)
+    return counts
 
 def due_recurring(c, u):
     return c.select("recurring", [("user_id", "eq", u), ("due", "lte", today()), ("active", "eq", 1)], order=[("due", False)])

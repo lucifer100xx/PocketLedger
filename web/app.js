@@ -4,8 +4,8 @@ const fmt=v=>'৳'+(Number(v)/100).toLocaleString('en-US',{minimumFractionDigits
 const cats=['Food','Transport','Education','Shopping','Bills','Subscriptions','Health','Entertainment','Housing','Family','Business','Freelance','Salary','Gift','Other'];
 const kinds={income:'Income',expense:'Expense',transfer:'Transfer',lend:'Lend money',collect:'Collect owed money',borrow:'Borrow money',repay:'Repay loan',adjust_in:'Balance increase',adjust_out:'Balance decrease'};
 const nav=[['overview','⌂','Overview'],['transactions','☷','Transactions'],['wallets','▣','Wallets & accounts'],['budgets','◎','Monthly budgets'],['reports','▥','Reports & insights'],['calendar','▦','Calendar'],['goals','◇','Savings & goals'],['debts','⇄','Loans & dues'],['recurring','◷','Recurring bills'],['telegram','➤','Telegram bot'],['settings','⚙','Settings']];
-const themeNames=[['everyday','06 · Illustrated Everyday'],['pocketbook','03 · Bangla Pocketbook']];
-const activeTheme=t=>t==='pocketbook'?'pocketbook':'everyday';
+const themeNames=[['pocketbook','03 · Bangla Pocketbook'],['everyday','06 · Illustrated Everyday']];
+const activeTheme=t=>t==='everyday'?'everyday':'pocketbook';
 const themeOptions=t=>themeNames.map(([v,n])=>'<option value="'+v+'" '+(activeTheme(t)===v?'selected':'')+'>'+n+'</option>').join('');
 function paintTheme(t){const theme=activeTheme(t);document.documentElement.dataset.theme=theme;$('#theme-switch').value=theme;}
 const iconPaths={

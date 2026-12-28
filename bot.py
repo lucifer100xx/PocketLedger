@@ -96,13 +96,16 @@ def _handle(update):
             if cmd in {"/start","/menu"}:
                 title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"home")
                 return tid,title,u,keys
+            if cmd=="/reset":
+                title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"reset")
+                return tid,title,u,keys
             if cmd=="/language":
                 title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"language")
                 return tid,title,u,keys
             if cmd in {"/app","/web","/website","/dashboard"}:
                 title,keys=GB.menu_action(c,u,tid,message_date,update["update_id"],"app")
                 return tid,title,u,keys
-            if cmd=="/help":return tid,LB.HELP+"\n/menu opens the button-first guided menu.\n/app opens the full PocketLedger dashboard inside Telegram.",u,GB.section()
+            if cmd=="/help":return tid,LB.HELP+"\n/menu opens the button-first guided menu.\n/app opens the full PocketLedger dashboard inside Telegram.\n/reset starts fresh after confirmation (account and Telegram link stay).",u,GB.section()
             if cmd in {"/balance","/wallets"}:
                 ws=L.wallets(c,u);return tid,"\n".join([*(f"{w['name']}: {L.money(w['balance'])}" for w in ws),f"Total: {L.money(sum(w['balance'] for w in ws))}"]),u,GB.section()
             if cmd in {"/today","/month"}:return tid,report(c,u,cmd[1:]),u,GB.section()

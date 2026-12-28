@@ -75,6 +75,7 @@ def message(text,lang='bn'):
         if m:=re.fullmatch(r"(Daily so far|Weekly through today): income (.+), expenses (.+)\.",s):return ('আজকের' if m[1]=='Daily so far' else 'সাপ্তাহিক')+' আয় '+m[2]+', খরচ '+m[3]+'।'
         if m:=re.fullmatch(r"Due: (\d+) recurring items, (\d+) loan records\. Check /menu\.",s):return 'বকেয়া: '+m[1]+' নিয়মিত লেনদেন, '+m[2]+' ধার। /menu দেখুন।'
         if m:=re.fullmatch(r"Budget alert: (\d+) limits are at least 80% used\.",s):return 'বাজেট সতর্কতা: '+m[1]+' সীমার অন্তত ৮০% ব্যবহৃত।'
+        if m:=re.fullmatch(r"This permanently deletes (\d+) entries, (\d+) receipts, (\d+) budgets, (\d+) goals and (\d+) recurring items\. Wallet opening balances return to ৳0\.00\.",s):return 'এতে স্থায়ীভাবে '+m[1]+'টি লেনদেন, '+m[2]+'টি রসিদ, '+m[3]+'টি বাজেট, '+m[4]+'টি লক্ষ্য ও '+m[5]+'টি নিয়মিত লেনদেন মুছে যাবে। ওয়ালেটের শুরুর ব্যালেন্স ৳0.00 হয়ে যাবে।'
         if m:=re.fullmatch(r"(Food|Transport|Education|Shopping|Bills|Health|Housing|Entertainment|Subscriptions|Other|All) · (daily|monthly)(: .+)",s):return label(m[1])+' · '+label(m[2])+m[3]
         for k,v in PREFIX.items():
             if s.startswith(k):
@@ -95,3 +96,13 @@ def localize(result,lang):
     return tuple(parts)
 
 EXACT["loan dilam 2000 Rohan ke cash | loan nilam 500 Karim theke bkash"]="উদাহরণ: রোহানকে ২০০০ টাকা ক্যাশ থেকে লোন দিলাম | করিমের কাছ থেকে ৫০০ টাকা বিকাশে লোন নিলাম"
+
+LABELS.update({"↺ Reset ledger":"↺ হিসাব রিসেট","✓ Confirm reset":"✓ রিসেট নিশ্চিত করুন"})
+EXACT.update({
+"Reset your ledger and start fresh?":"হিসাব রিসেট করে নতুন করে শুরু করবেন?",
+"Your account, Telegram link, wallets and language stay. This cannot be undone.":"আপনার অ্যাকাউন্ট, Telegram সংযোগ, ওয়ালেট ও ভাষা থাকবে। এটি ফেরানো যাবে না।",
+"Download a backup first if you may need these records.":"এই রেকর্ড পরে লাগতে পারে মনে হলে আগে ব্যাকআপ ডাউনলোড করুন।",
+"Ledger reset complete. Your wallets are back to ৳0.00 and Bangla Pocketbook is your default theme.":"হিসাব রিসেট হয়েছে। সব ওয়ালেট ৳0.00-তে ফিরেছে এবং Bangla Pocketbook এখন ডিফল্ট থিম।",
+"Ledger changed since preview. Open reset again and review the new counts.":"প্রিভিউয়ের পর হিসাব বদলেছে। রিসেট আবার খুলে নতুন সংখ্যা দেখুন।",
+"/reset starts fresh after confirmation (account and Telegram link stay).":"/reset দিলে নিশ্চিত করার পর নতুন করে শুরু হবে (অ্যাকাউন্ট ও Telegram সংযোগ থাকবে)।",
+})

@@ -66,6 +66,13 @@ def form(c,u,r):
     if d.get("operation") in P.OPERATIONS:return P.form(c,u,r)
     if d.get("operation")=="schedule_pref":return SC.form(c,u,r)
     if d.get("operation")=="receipt_attach":return RC.form(c,u,r)
+    if d.get("operation")=="ledger_reset":
+        n=d.get("counts") or {}
+        msg=("Reset your ledger and start fresh?\n"
+             f"This permanently deletes {n.get('entries',0)} entries, {n.get('receipts',0)} receipts, {n.get('budgets',0)} budgets, {n.get('goals',0)} goals and {n.get('recurring',0)} recurring items. Wallet opening balances return to ৳0.00.\n"
+             "Your account, Telegram link, wallets and language stay. This cannot be undone.\n"
+             "Download a backup first if you may need these records.")
+        return msg,markup([[fb(r,"✓ Confirm reset","confirm"),fb(r,"✕ Cancel","cancel")]])
     k=d.get("kind");stage=r["stage"];prefix=LABEL.get(k,"Entry")+" · "+stage.title()+"\n"
     b=lambda label,action,value=None:fb(r,label,action,value)
     rows=[]
@@ -202,6 +209,17 @@ def advance(c,u,tid,date,update,r,action,value=None):
     if d.get("operation") in P.OPERATIONS:return P.advance(c,u,tid,date,update,r,action,value)
     if d.get("operation")=="schedule_pref":return SC.advance(c,u,tid,date,update,r,action,value)
     if d.get("operation")=="receipt_attach":return RC.advance(c,u,tid,date,update,r,action,value)
+    if d.get("operation")=="ledger_reset":
+        if action!="confirm":raise L.Invalid("Use the current confirmation buttons.")
+        try:
+            L.reset_ledger(c,u,d.get("counts"))
+        except L.Invalid as e:
+            L.mark_notified(c,u,f"ui:{update}")
+            c.update("telegram_ui",[("user_id","eq",u)],{"stage":"cancelled","version":r["version"]+1})
+            return str(e),section([[button("↺ Reset ledger","m:reset")]])
+        L.mark_notified(c,u,f"ui:{update}")
+        c.update("telegram_ui",[("user_id","eq",u)],{"stage":"done","version":r["version"]+1})
+        return "Ledger reset complete. Your wallets are back to ৳0.00 and Bangla Pocketbook is your default theme.",section([[button("Wallets","m:wallets"),button("History","m:history")]])
     if action=="confirm":
         result=G.confirm(c,u,tid,date,update,r["token"],r["version"])
         if result["status"]=="saved":return f"Saved {LABEL[k]}: {L.money(d['entry']['amount'])}. Your web ledger is updated.",section([[button("Wallets","m:wallets"),button("History","m:history")]])
@@ -288,7 +306,8 @@ def menu_action(c,u,tid,date,update,name):
     if name=="language":return "Choose language / ভাষা বেছে নিন",section([[button("বাংলা","m:lang:bn"),button("English","m:lang:en")]])
     if name in {"lang:bn","lang:en"}:return UI.set_locale(c,u,tid,date,name.split(":")[1]),menu()[1]
     if name=="app":return "Open your full PocketLedger dashboard inside Telegram, or in your browser:\n"+site_url(),markup([[web_button()],[website_button()],[menu_button()]])
-    if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+site_url(),section([[web_button()],[website_button()],[button("Reminder preferences","m:schedule")],[button("Language / ভাষা","m:language")]])
+    if name=="reset":return put(c,u,tid,date,update,None,"confirm",{"operation":"ledger_reset","counts":L.reset_counts(c,u)})
+    if name=="settings":return "Private settings · link/unlink, export, delete via your signed-in website:\n"+site_url(),section([[web_button()],[website_button()],[button("Reminder preferences","m:schedule")],[button("Language / ভাষা","m:language"),button("↺ Reset ledger","m:reset")]])
     return menu()
 def callback(c,u,tid,date,update,data):
     if data.startswith("m:"):return menu_action(c,u,tid,date,update,data[2:])
@@ -306,6 +325,7 @@ def text_input(c,u,tid,date,update,text,aliases):
     low=text.lower().strip()
     if low in {"/history","/export","/undo_confirm"}:return menu_action(c,u,tid,date,update,{"/history":"history","/export":"export","/undo_confirm":"undo"}[low])
     if low=="/menu":return menu_action(c,u,tid,date,update,"home")
+    if low=="/reset":return menu_action(c,u,tid,date,update,"reset")
     if low=="/cancel":
         r=G.current(c,u,tid,date)
         return advance(c,u,tid,date,update,r,"cancel") if r else ("No active form.",section())

@@ -223,3 +223,11 @@ footer [data-install-app]{display:block;margin:.75rem auto 0}
 #install-help{max-height:calc(100dvh - 2rem);overflow:auto}
 #install-help .dialog-heading form>button{margin:0;width:auto}
 @media(display-mode:standalone){[data-install-app]{display:none!important}}
+
+/* Local brand artwork uses a neutral tile so original colours are legible in both themes. */
+.wallet-rocket .blob{background:#efe2f7;color:#75449b}
+html[data-theme="pocketbook"] .wallet-rocket{background:#eee4f4}
+.wallet-branded .blob{background:#fff;color:var(--ink);width:46px;height:42px;min-width:46px;padding:4px;box-shadow:inset 0 0 0 1px #d8decf}
+.wallet-brand-logo{display:block;width:100%;height:100%;object-fit:contain;max-width:100%;max-height:100%}
+.wallet-brand-notice{margin-top:9px}
+@media(max-width:600px){.wallet-branded .blob{width:40px;min-width:40px;height:35px;padding:3px}}

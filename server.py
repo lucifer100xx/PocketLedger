@@ -192,6 +192,13 @@ class Handler(BaseHTTPRequestHandler):
                       "/icons/pocketledger-192.png": ("icons/pocketledger-192.png", "image/png"),
                       "/icons/pocketledger-512.png": ("icons/pocketledger-512.png", "image/png"),
                       "/icons/pocketledger-maskable-512.png": ("icons/pocketledger-maskable-512.png", "image/png"),
+                      "/icons/wallet/bkash.png": ("icons/wallet/bkash.png", "image/png"),
+                      "/icons/wallet/nagad.png": ("icons/wallet/nagad.png", "image/png"),
+                      "/icons/wallet/rocket.png": ("icons/wallet/rocket.png", "image/png"),
+                      "/icons/wallet/dbbl.png": ("icons/wallet/dbbl.png", "image/png"),
+                      "/icons/wallet/brac.png": ("icons/wallet/brac.png", "image/png"),
+                      "/icons/wallet/ebl.png": ("icons/wallet/ebl.png", "image/png"),
+                      "/icons/wallet/ibbl.png": ("icons/wallet/ibbl.png", "image/png"),
                       "/art/everyday.svg": ("art/everyday.svg", "image/svg+xml"),
                       "/art/pocketbook.svg": ("art/pocketbook.svg", "image/svg+xml")}
             if p in static:
